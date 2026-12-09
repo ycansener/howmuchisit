@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>howmuchisit</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script src="core.js" defer></script>
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">A LITTLE PERSPECTIVE</p>
+        <h1>howmuchisit<span>*</span></h1>
+        <p>See prices in working time. Keep the price, add perspective.</p>
+      </header>
+      <form id="settings-form">
+        <label for="monthly-pay">Net monthly pay</label>
+        <input
+          id="monthly-pay"
+          name="monthlyPay"
+          type="number"
+          min="0"
+          step="any"
+          placeholder="e.g. 3000"
+          required
+        />
+        <label for="currency">Pay currency</label>
+        <select id="currency" name="currency" required>
+          <option value="">Choose your currency</option>
+        </select>
+        <label for="monthly-hours">Total work hours per month</label>
+        <input
+          id="monthly-hours"
+          name="monthlyHours"
+          type="number"
+          min="0"
+          max="744"
+          step="any"
+          placeholder="e.g. 160"
+          required
+        />
+        <label class="toggle" for="enabled">
+          <input id="enabled" name="enabled" type="checkbox" checked />
+          Show price markers
+        </label>
+        <button type="submit">Save settings</button>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+      <aside id="preview" hidden aria-live="polite"></aside>
+      <footer>
+        Hover or keyboard-focus a price's <strong>*</strong> to see its cost in
+        work. Other currencies are skipped. Ambiguous symbols use your pay
+        currency when compatible.
+        <p>
+          Your pay and hours stay in this browser. No accounts or analytics.
+        </p>
+        <button id="reset" type="button" class="secondary">
+          Delete saved settings
+        </button>
+      </footer>
+    </main>
+  </body>
+</html>

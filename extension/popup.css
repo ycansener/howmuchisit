@@ -1,0 +1,165 @@
+:root {
+  color-scheme: light dark;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  color: #172f2b;
+  background: #f6f7f2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 360px;
+  margin: 0;
+}
+
+main {
+  padding: 24px;
+}
+
+.eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #47665d;
+}
+
+h1 {
+  margin: 0;
+  font-size: 30px;
+  letter-spacing: -0.06em;
+}
+
+h1 span {
+  color: #9c4a26;
+}
+
+header > p:last-child,
+footer {
+  color: #4c625a;
+  font-size: 12px;
+}
+
+form {
+  display: grid;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+label {
+  font-weight: 600;
+}
+
+input:not([type="checkbox"]),
+select,
+button {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #8b9d92;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+}
+
+input:not([type="checkbox"]),
+select {
+  color: #172f2b;
+  background: #fff;
+  margin-bottom: 6px;
+}
+
+:focus-visible {
+  outline: 3px solid #b66c35;
+  outline-offset: 2px;
+}
+
+.toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+input[type="checkbox"] {
+  accent-color: #1d5b49;
+  width: 16px;
+  height: 16px;
+}
+
+button {
+  background: #1d5b49;
+  color: white;
+  border-color: #1d5b49;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+#status {
+  margin: 0;
+  min-height: 21px;
+}
+
+#status[data-error="true"] {
+  color: #a12616;
+}
+
+aside {
+  padding: 12px;
+  background: #e4ecdf;
+  border-radius: 8px;
+  margin: 8px 0 16px;
+  white-space: pre-line;
+}
+
+footer {
+  margin-top: 16px;
+}
+
+.secondary {
+  min-height: 32px;
+  padding: 4px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-decoration: underline;
+  font-size: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #eef4ed;
+    background: #172a25;
+  }
+
+  .eyebrow,
+  header > p:last-child,
+  footer {
+    color: #c1d0c4;
+  }
+
+  h1 span {
+    color: #efb788;
+  }
+
+  input:not([type="checkbox"]),
+  select {
+    background: #223b32;
+    color: #eef4ed;
+  }
+
+  aside {
+    background: #2a473a;
+  }
+
+  #status[data-error="true"] {
+    color: #ffb4a4;
+  }
+}
