@@ -2,36 +2,9 @@
   "use strict";
 
   const currencyCodes = new Set(Intl.supportedValuesOf("currency"));
-  const dollarCurrencies = new Set([
-    "USD",
-    "CAD",
-    "AUD",
-    "NZD",
-    "SGD",
-    "HKD",
-    "MXN",
-    "ARS",
-    "CLP",
-    "COP",
-    "TWD",
-    "BBD",
-    "BSD",
-    "BMD",
-    "BND",
-    "BZD",
-    "FJD",
-    "GYD",
-    "JMD",
-    "KYD",
-    "LRD",
-    "NAD",
-    "SBD",
-    "SRD",
-    "TTD",
-    "XCD",
-    "ZWL",
-  ]);
-  const symbols = {
+  const currencyAliases = {
+    // Keep the legacy dollar alias that current Intl data no longer supplies.
+    $: "ZWL",
     US$: "USD",
     CA$: "CAD",
     C$: "CAD",
@@ -58,15 +31,44 @@
     "₱": "PHP",
     "₦": "NGN",
   };
+  const symbolCurrencies = new Map();
+
+  function registerSymbol(symbol, currency) {
+    for (const token of new Set([
+      symbol.normalize("NFC"),
+      symbol.normalize("NFD"),
+    ])) {
+      if (!symbolCurrencies.has(token)) symbolCurrencies.set(token, new Set());
+      symbolCurrencies.get(token).add(currency);
+    }
+  }
+
+  for (const currency of currencyCodes) {
+    for (const currencyDisplay of ["symbol", "narrowSymbol"]) {
+      const symbol = new Intl.NumberFormat("en", {
+        style: "currency",
+        currency,
+        currencyDisplay,
+      })
+        .formatToParts(0)
+        .find((part) => part.type === "currency").value;
+      if (symbol !== currency) registerSymbol(symbol, currency);
+    }
+  }
+  for (const [symbol, currency] of Object.entries(currencyAliases)) {
+    registerSymbol(symbol, currency);
+  }
+  for (const currency of ["JPY", "CNY"]) registerSymbol("￥", currency);
+
   const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const tokens = [
-    ...currencyCodes,
-    ...Object.keys(symbols),
-    "$",
-    "¥",
-    "￥",
+    ...new Set([...currencyCodes, ...symbolCurrencies.keys()]),
   ].sort((a, b) => b.length - a.length);
   const currencyPattern = `(?:${tokens.map(escapeRegex).join("|")})`;
+  const currencyTokenPattern = new RegExp(
+    `(?<![\\p{L}\\p{M}_])${currencyPattern}(?![\\p{L}\\p{M}_])`,
+    "gu",
+  );
   const space = "[\\s\\u00a0\\u202f]*";
   const numberPattern = "[0-9]+(?:[.,'’\\u00a0\\u202f ]+[0-9]+)*";
   const pricePattern = new RegExp(
@@ -75,13 +77,18 @@
   );
 
   function resolveCurrency(token, payCurrency) {
-    if (token === "$") {
-      return dollarCurrencies.has(payCurrency) ? payCurrency : null;
-    }
-    if (token === "¥" || token === "￥") {
-      return ["JPY", "CNY"].includes(payCurrency) ? payCurrency : null;
-    }
-    return symbols[token] ?? (currencyCodes.has(token) ? token : null);
+    if (currencyCodes.has(token)) return token;
+    return symbolCurrencies.get(token)?.has(payCurrency) ? payCurrency : null;
+  }
+
+  function resolveSourceCurrency(token, payCurrency) {
+    if (currencyCodes.has(token)) return token;
+    const compatible = symbolCurrencies.get(token);
+    if (compatible?.has(payCurrency)) return payCurrency;
+    if (compatible?.size === 1) return [...compatible][0];
+    throw new Error(
+      `The currency symbol "${token}" is ambiguous. Select a price with an explicit currency code, such as USD or EUR.`,
+    );
   }
 
   function validateSettings(value) {
@@ -158,22 +165,43 @@
     return Number.isFinite(amount) && amount >= 0 ? amount : null;
   }
 
-  function findPrices(text, payCurrency, locale = "en-US") {
+  function hasPriceBoundaries(text, start, end) {
+    return (
+      !/[\p{L}\p{M}\p{N}_.,+\-−]/u.test(text[start - 1] ?? "") &&
+      !/[\p{L}\p{M}\p{N}_]/u.test(text[end] ?? "")
+    );
+  }
+
+  function findPrices(
+    text,
+    payCurrency,
+    locale = "en-US",
+    includeForeign = false,
+  ) {
     const prices = [];
     for (const match of text.matchAll(pricePattern)) {
       const { prefix, leading, trailing, suffix, trailingCurrency } =
         match.groups;
-      const before = text[match.index - 1] ?? "";
-      const after = text[match.index + match[0].length] ?? "";
-      if (/[\p{L}\p{N}_.,+\-−]/u.test(before) || /[\p{L}\p{N}_]/u.test(after)) {
+      if (
+        !hasPriceBoundaries(text, match.index, match.index + match[0].length)
+      ) {
         continue;
       }
-      const currency = resolveCurrency(prefix ?? suffix, payCurrency);
+      const resolve = includeForeign ? resolveSourceCurrency : resolveCurrency;
+      const hint =
+        includeForeign && currencyCodes.has(trailingCurrency)
+          ? trailingCurrency
+          : payCurrency;
+      const currency = resolve(prefix ?? suffix, hint);
       if (
-        currency !== payCurrency ||
+        (!includeForeign && currency !== payCurrency) ||
         (trailingCurrency &&
-          resolveCurrency(trailingCurrency, payCurrency) !== currency)
+          resolve(trailingCurrency, payCurrency) !== currency)
       ) {
+        if (includeForeign)
+          throw new Error(
+            "Conflicting currencies found. Select a single price with one currency.",
+          );
         continue;
       }
       const amount = parseAmount(leading ?? trailing, currency, locale);
@@ -188,35 +216,123 @@
     return prices;
   }
 
+  function findBarePrices(text, payCurrency, locale = "en-US") {
+    const labelled = [...text.matchAll(pricePattern)]
+      .filter((match) =>
+        hasPriceBoundaries(text, match.index, match.index + match[0].length),
+      )
+      .map((match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+      }));
+    const prices = [];
+    for (const match of text.matchAll(new RegExp(numberPattern, "gu"))) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (labelled.some((price) => start < price.end && end > price.start)) {
+        continue;
+      }
+      const before = text.slice(0, start);
+      const after = text.slice(end);
+      if (
+        /[\p{L}\p{M}\p{N}_.,]$/u.test(before) ||
+        /[\p{Sc}+\-−/]\s*$/u.test(before) ||
+        /^[\p{L}\p{M}\p{N}_]/u.test(after) ||
+        /^\s*[%‰\p{Sc}/\-−]/u.test(after)
+      ) {
+        continue;
+      }
+      const amount = parseAmount(match[0], payCurrency, locale);
+      if (amount === null) continue;
+      prices.push({
+        start,
+        end,
+        amount,
+        currency: payCurrency,
+        inferred: true,
+      });
+    }
+    return prices;
+  }
+
+  function hasForeignCurrency(text, payCurrency) {
+    return [...text.matchAll(currencyTokenPattern)].some(
+      (match) => resolveCurrency(match[0], payCurrency) !== payCurrency,
+    );
+  }
+
+  function resolvePrice(text, payCurrency, locale = "en-US") {
+    const labelled = findPrices(text, payCurrency, locale, true);
+    const prices = labelled.length
+      ? labelled
+      : findBarePrices(text, payCurrency, locale);
+    if (prices.length > 1) {
+      throw new Error(
+        "More than one price found. Select a single price and try again.",
+      );
+    }
+    if (!prices.length) {
+      throw new Error("No price found. Select a single amount and try again.");
+    }
+    return prices[0];
+  }
+
   function convertPrice(amount, settings) {
     validateSettings(settings);
     if (!Number.isFinite(amount) || amount < 0) {
       throw new Error("The price must be a non-negative finite number.");
     }
     const fraction = amount / settings.monthlyPay;
-    const seconds = Math.round(fraction * settings.monthlyHours * 3600);
+    const hours = fraction * settings.monthlyHours;
     const percentage = fraction * 100;
-    if (!Number.isSafeInteger(seconds) || !Number.isFinite(percentage)) {
+    if (
+      !Number.isFinite(hours) ||
+      hours > Number.MAX_SAFE_INTEGER ||
+      !Number.isFinite(percentage)
+    ) {
       throw new Error("This price is too large to convert accurately.");
     }
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    return {
-      time: `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`,
-      percentage,
-    };
+    return { hours, percentage };
   }
 
-  function tooltipText(amount, settings, locale = "en-US") {
-    const { time, percentage } = convertPrice(amount, settings);
+  function costText(amount, settings, locale = "en-US") {
+    const { hours, percentage } = convertPrice(amount, settings);
+    const numbers = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+    const time =
+      hours > 0 && hours < 0.01
+        ? `<${numbers.format(0.01)}`
+        : numbers.format(hours);
+    const unit =
+      new Intl.PluralRules("en", { maximumFractionDigits: 2 }).select(hours) ===
+      "one"
+        ? "hour"
+        : "hours";
     const percent =
       percentage > 0 && percentage < 0.01
-        ? "<0.01%"
+        ? `<${new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(0.0001)}`
         : new Intl.NumberFormat(locale, {
             style: "percent",
             maximumFractionDigits: 2,
           }).format(percentage / 100);
-    return `${time} of work (hours:minutes:seconds)\n${percent} of your monthly work`;
+    return `${time} ${unit} of work\n${percent} of your salary`;
+  }
+
+  function conversionText(
+    amount,
+    settings,
+    locale = "en-US",
+    approximate = false,
+  ) {
+    const cost = costText(amount, settings, locale);
+    const price = new Intl.NumberFormat(locale, {
+      maximumFractionDigits: approximate
+        ? new Intl.NumberFormat(locale, {
+            style: "currency",
+            currency: settings.currency,
+          }).resolvedOptions().maximumFractionDigits
+        : 20,
+    }).format(amount);
+    return `${approximate ? "\u2248" : ""}${price} ${settings.currency} is;\n${cost}`;
   }
 
   globalThis.HowMuchIsItCore = Object.freeze({
@@ -224,7 +340,11 @@
     validateSettings,
     parseAmount,
     findPrices,
+    findBarePrices,
+    hasForeignCurrency,
+    resolvePrice,
     convertPrice,
-    tooltipText,
+    costText,
+    conversionText,
   });
 })();

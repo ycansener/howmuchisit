@@ -1,0 +1,160 @@
+/* global chrome, importScripts, HowMuchIsItExchange */
+"use strict";
+
+importScripts("exchange.js");
+
+const menuId = "howmuchisit-convert";
+const ratesAlarm = "howmuchisit-daily-rates";
+let ratesRefresh = null;
+
+async function fetchRatesIfDue() {
+  const { settings, exchangeRates } = await chrome.storage.local.get([
+    "settings",
+    "exchangeRates",
+  ]);
+  if (!settings?.enabled) return { status: "paused" };
+  if (HowMuchIsItExchange.isFresh(exchangeRates)) return { status: "ready" };
+  const response = await fetch(
+    "https://api.frankfurter.dev/v2/rates?base=USD",
+    {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  if (!response.ok)
+    throw new Error(`Exchange-rate download failed (HTTP ${response.status}).`);
+  const cache = HowMuchIsItExchange.normalize(await response.json());
+  await chrome.storage.local.set({ exchangeRates: cache });
+  await chrome.alarms.create(ratesAlarm, {
+    periodInMinutes: 24 * 60,
+    delayInMinutes: 24 * 60,
+  });
+  return { status: "updated" };
+}
+
+function refreshExchangeRates() {
+  ratesRefresh ??= fetchRatesIfDue().finally(() => {
+    ratesRefresh = null;
+  });
+  return ratesRefresh;
+}
+
+async function initialize() {
+  registerContextMenu();
+  try {
+    if (!(await chrome.alarms.get(ratesAlarm))) {
+      await chrome.alarms.create(ratesAlarm, { periodInMinutes: 24 * 60 });
+    }
+    await refreshExchangeRates();
+  } catch (error) {
+    console.error(
+      "howmuchisit: could not refresh daily exchange rates.",
+      error,
+    );
+  }
+}
+
+function registerContextMenu() {
+  chrome.contextMenus.removeAll(() => {
+    if (chrome.runtime.lastError) {
+      console.error(
+        "howmuchisit: could not reset the context menu.",
+        chrome.runtime.lastError.message,
+      );
+      return;
+    }
+    chrome.contextMenus.create(
+      {
+        id: menuId,
+        title: "How much is it?",
+        contexts: [
+          "page",
+          "frame",
+          "selection",
+          "link",
+          "editable",
+          "image",
+          "video",
+          "audio",
+        ],
+        documentUrlPatterns: ["http://*/*", "https://*/*"],
+      },
+      () => {
+        if (chrome.runtime.lastError) {
+          console.error(
+            "howmuchisit: could not create the context menu.",
+            chrome.runtime.lastError.message,
+          );
+        }
+      },
+    );
+  });
+}
+
+async function handleContextClick(info, tab) {
+  if (info.menuItemId !== menuId) return;
+  if (!Number.isInteger(tab?.id)) {
+    console.error("howmuchisit: no tab is available for this conversion.");
+    return;
+  }
+  try {
+    const response = await chrome.tabs.sendMessage(
+      tab.id,
+      {
+        type: "howmuchisit:convert",
+        selectionText: info.selectionText ?? "",
+      },
+      { frameId: info.frameId ?? 0 },
+    );
+    if (!["converted", "error", "cancelled"].includes(response?.status)) {
+      throw new Error("The page did not acknowledge the conversion request.");
+    }
+    await chrome.action.setBadgeText({ tabId: tab.id, text: "" });
+    await chrome.action.setTitle({
+      tabId: tab.id,
+      title: "howmuchisit settings",
+    });
+  } catch (error) {
+    console.error("howmuchisit: could not open the conversion card.", error);
+    await chrome.action.setBadgeText({ tabId: tab.id, text: "!" });
+    await chrome.action.setTitle({
+      tabId: tab.id,
+      title:
+        "howmuchisit: Reload this tab and try again. Check extension site access if the problem persists.",
+    });
+  }
+}
+
+chrome.runtime.onInstalled.addListener(initialize);
+chrome.runtime.onStartup.addListener(initialize);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ratesAlarm) {
+    return refreshExchangeRates().catch((error) => {
+      console.error(
+        "howmuchisit: could not refresh daily exchange rates.",
+        error,
+      );
+    });
+  }
+});
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (
+    message.type !== "howmuchisit:refresh-rates" ||
+    sender.id !== chrome.runtime.id
+  )
+    return;
+  refreshExchangeRates()
+    .then(sendResponse)
+    .catch((error) => {
+      console.error("howmuchisit: could not refresh exchange rates.", error);
+      sendResponse({ status: "error", message: error.message });
+    });
+  return true;
+});
+chrome.contextMenus.onClicked.addListener((info, tab) =>
+  handleContextClick(info, tab).catch((error) => {
+    console.error("howmuchisit: could not report a context-menu error.", error);
+  }),
+);

@@ -28,13 +28,18 @@ main {
 }
 
 h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-size: 30px;
   letter-spacing: -0.06em;
 }
 
-h1 span {
-  color: #9c4a26;
+[data-brand-icon] {
+  width: 28px;
+  height: 28px;
+  flex: none;
 }
 
 header > p:last-child,
@@ -143,10 +148,6 @@ footer {
   header > p:last-child,
   footer {
     color: #c1d0c4;
-  }
-
-  h1 span {
-    color: #efb788;
   }
 
   input:not([type="checkbox"]),

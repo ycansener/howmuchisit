@@ -1,311 +1,266 @@
-/* global HowMuchIsItCore, chrome */
+/* global HowMuchIsItCore, HowMuchIsItExchange, HowMuchIsItBrand, chrome */
 (() => {
   "use strict";
 
   const core = HowMuchIsItCore;
-  const markerAttribute = "data-howmuchisit";
-  const excludedTags = new Set([
-    "SCRIPT",
-    "STYLE",
-    "NOSCRIPT",
-    "TEXTAREA",
-    "INPUT",
-    "SELECT",
-    "OPTION",
-    "PRE",
-    "CODE",
-    "SVG",
-    "MATH",
-    "IFRAME",
-    "TEMPLATE",
-  ]);
-  const markers = new Set();
-  const pending = new Set();
-  let settings = null;
-  let timer = null;
-  let tooltipHost = null;
-  let tooltip = null;
-  let activeMarker = null;
+  let contextTarget = null;
+  let contextPoint = { x: 8, y: 8 };
+  let cardPoint = contextPoint;
+  let cardHost = null;
+  let cardMessage = null;
+  let cardCurrency = null;
+  let cardExchange = null;
+  let closeButton = null;
+  let previousFocus = null;
+  let requestId = 0;
 
-  function hideTooltip() {
-    if (tooltipHost) tooltipHost.hidden = true;
-    activeMarker = null;
+  function closeCard() {
+    requestId++;
+    if (cardHost) {
+      cardHost.hidden = true;
+      cardHost.style.setProperty("display", "none", "important");
+      cardMessage.textContent = "";
+      cardCurrency.textContent = "";
+      cardExchange.textContent = "";
+    }
+    if (previousFocus?.isConnected)
+      previousFocus.focus({ preventScroll: true });
+    previousFocus = null;
   }
 
-  function showTooltip(marker, text) {
-    if (!tooltipHost) {
-      tooltipHost = document.createElement("span");
-      tooltipHost.setAttribute(markerAttribute, "tooltip");
-      tooltipHost.style.cssText =
-        "all: initial !important; position: fixed !important; z-index: 2147483647 !important; pointer-events: none !important;";
-      const shadow = tooltipHost.attachShadow({ mode: "closed" });
+  function positionCard() {
+    if (!cardHost || cardHost.hidden) return;
+    const width = document.documentElement.clientWidth;
+    cardHost.style.setProperty(
+      "max-width",
+      `${Math.max(1, width - 16)}px`,
+      "important",
+    );
+    const box = cardHost.getBoundingClientRect();
+    const left = Math.max(8, Math.min(cardPoint.x, width - box.width - 8));
+    const preferred =
+      cardPoint.y + box.height + 8 <= innerHeight
+        ? cardPoint.y + 6
+        : cardPoint.y - box.height - 6;
+    const top = Math.max(8, Math.min(preferred, innerHeight - box.height - 8));
+    cardHost.style.setProperty("left", `${left}px`, "important");
+    cardHost.style.setProperty("top", `${top}px`, "important");
+  }
+
+  function showCard(message, currencyNote = "", exchangeNote = "") {
+    if (!cardHost) {
+      cardHost = document.createElement("div");
+      cardHost.id = "howmuchisit-work-cost";
+      cardHost.setAttribute("data-howmuchisit", "popup");
+      cardHost.style.cssText =
+        "all: initial !important; display: none !important; position: fixed !important; z-index: 2147483647 !important; width: 280px !important; max-width: calc(100vw - 16px) !important;";
+      const shadow = cardHost.attachShadow({ mode: "open" });
       const style = document.createElement("style");
       style.textContent =
-        ":host([hidden]) { display: none !important; }" +
-        "div { box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid #c1d0c4; border-radius: 8px; background: #172f2b; color: #fff; box-shadow: 0 4px 16px #0003; font: 13px/1.5 system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere; }";
-      tooltip = document.createElement("div");
-      tooltip.setAttribute("role", "tooltip");
-      shadow.append(style, tooltip);
+        "* { box-sizing: border-box; }" +
+        "section { width: 100%; max-height: calc(100vh - 16px); overflow: auto; padding: 14px 16px 18px; border: 1px solid #52786a; border-radius: 14px; background: #172f2b; color: #fff; box-shadow: 0 8px 28px #0004; font: 14px/1.5 system-ui, sans-serif; text-align: left; color-scheme: dark; }" +
+        "header { display: flex; align-items: center; gap: 7px; }" +
+        ".mark { width: 22px; height: 22px; flex: none; }" +
+        ".name { font-size: 13px; font-weight: 650; letter-spacing: -.03em; }" +
+        ".currency { font-size: 10px; color: #c1d0c4; }" +
+        "button { margin-left: auto; border: 0; border-radius: 6px; background: transparent; color: #fff; font: 22px/1 system-ui, sans-serif; width: 30px; height: 30px; flex: none; cursor: pointer; }" +
+        "button:hover { background: #ffffff18; }" +
+        "button:focus-visible { outline: 2px solid #d7a773; outline-offset: 2px; }" +
+        "p { margin: 14px 0 0; white-space: pre-line; overflow-wrap: anywhere; font-size: 17px; line-height: 1.7; font-weight: 550; }" +
+        ".exchange { font-size: 11px; line-height: 1.5; font-weight: 400; color: #c1d0c4; }";
+      const panel = document.createElement("section");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", "howmuchisit work cost");
+      const header = document.createElement("header");
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.append(HowMuchIsItBrand.createIcon(document));
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = "howmuchisit";
+      cardCurrency = document.createElement("span");
+      cardCurrency.className = "currency";
+      closeButton = document.createElement("button");
+      closeButton.type = "button";
+      closeButton.setAttribute("aria-label", "Close work cost");
+      closeButton.textContent = "\u00d7";
+      closeButton.addEventListener("click", closeCard);
+      header.append(mark, name, cardCurrency, closeButton);
+      cardMessage = document.createElement("p");
+      cardMessage.setAttribute("aria-live", "polite");
+      cardExchange = document.createElement("p");
+      cardExchange.className = "exchange";
+      panel.append(header, cardMessage, cardExchange);
+      shadow.append(style, panel);
     }
-    if (!tooltipHost.isConnected) document.documentElement.append(tooltipHost);
-    tooltip.textContent = text;
-    tooltipHost.hidden = false;
-    activeMarker = marker;
-    tooltipHost.style.setProperty("left", "0px", "important");
-    tooltipHost.style.setProperty("top", "0px", "important");
-    const anchor = marker.getBoundingClientRect();
-    const box = tooltipHost.getBoundingClientRect();
-    const left = Math.max(8, Math.min(anchor.left, innerWidth - box.width - 8));
-    const top =
-      anchor.bottom + box.height + 8 <= innerHeight
-        ? anchor.bottom + 6
-        : Math.max(8, anchor.top - box.height - 6);
-    tooltipHost.style.setProperty("left", `${left}px`, "important");
-    tooltipHost.style.setProperty("top", `${top}px`, "important");
+    if (!cardHost.isConnected) document.documentElement.append(cardHost);
+    cardMessage.textContent = message;
+    cardCurrency.textContent = currencyNote;
+    cardExchange.textContent = exchangeNote;
+    cardExchange.hidden = !exchangeNote;
+    cardHost.hidden = false;
+    cardHost.style.setProperty("display", "block", "important");
+    positionCard();
+    closeButton.focus({ preventScroll: true });
   }
 
-  function makeMarker(price) {
-    let text;
-    try {
-      text = core.tooltipText(price.amount, settings, navigator.language);
-    } catch (error) {
-      console.warn("howmuchisit: price conversion skipped.", error.message);
-      return null;
-    }
-    const marker = document.createElement("span");
-    marker.setAttribute(markerAttribute, "price");
-    marker.textContent = "*";
-    marker.tabIndex = 0;
-    marker.setAttribute("role", "note");
-    marker.setAttribute("aria-label", text);
-    marker.style.cssText =
-      "all: unset !important; display: inline !important; color: inherit !important; font: inherit !important; vertical-align: baseline !important; cursor: help !important; padding: 0 0.08em !important;";
-    marker.addEventListener("mouseenter", () => showTooltip(marker, text));
-    marker.addEventListener("mouseleave", hideTooltip);
-    marker.addEventListener("focus", () => {
-      marker.style.setProperty(
-        "outline",
-        "2px solid currentColor",
-        "important",
-      );
-      showTooltip(marker, text);
-    });
-    marker.addEventListener("blur", () => {
-      marker.style.setProperty("outline", "none", "important");
-      hideTooltip();
-    });
-    marker.addEventListener("click", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      showTooltip(marker, text);
-    });
-    marker.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") hideTooltip();
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        event.stopPropagation();
-        showTooltip(marker, text);
-      }
-    });
-    markers.add(marker);
-    return marker;
-  }
-
-  function isExcluded(element) {
+  function isPriceElement(element) {
     return (
-      excludedTags.has(element.tagName) ||
-      element.hasAttribute(markerAttribute) ||
-      element.isContentEditable ||
-      element.hidden ||
-      element.getAttribute("role") === "textbox"
+      /price/i.test(element.localName) ||
+      [...element.attributes].some(
+        (attribute) =>
+          /price/i.test(attribute.name) || /price/i.test(attribute.value),
+      )
     );
   }
 
-  function isBlock(element) {
-    return ![
-      "inline",
-      "contents",
-      "inline-block",
-      "inline-flex",
-      "inline-grid",
-    ].includes(getComputedStyle(element).display);
+  function targetText(target) {
+    if (!target?.isConnected) {
+      throw new Error(
+        "Right-click the current price, or select a single amount first.",
+      );
+    }
+    let fallback = "";
+    for (
+      let element = target;
+      element &&
+      element !== document.body &&
+      element !== document.documentElement;
+      element = element.parentElement
+    ) {
+      if (element instanceof HTMLInputElement) {
+        if (element.type === "password") {
+          throw new Error("Password fields cannot be converted.");
+        }
+        return element.value;
+      }
+      if (element instanceof HTMLTextAreaElement) return element.value;
+      if (element instanceof HTMLSelectElement) {
+        return element.selectedOptions[0]?.textContent ?? "";
+      }
+      const text =
+        typeof element.innerText === "string"
+          ? element.innerText
+          : (element.textContent ?? "");
+      if (!/\d/u.test(text)) continue;
+      fallback = text;
+      if (
+        element.matches("button, [role='button']") ||
+        (![
+          "inline",
+          "contents",
+          "inline-block",
+          "inline-flex",
+          "inline-grid",
+        ].includes(getComputedStyle(element).display) &&
+          (!element.parentElement || !isPriceElement(element.parentElement)))
+      ) {
+        return text;
+      }
+    }
+    return fallback;
   }
 
-  function scan(root) {
-    for (
-      let ancestor = root.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    ) {
-      const style = getComputedStyle(ancestor);
-      if (
-        isExcluded(ancestor) ||
-        style.display === "none" ||
-        style.visibility === "hidden"
-      ) {
-        return;
+  async function convertContext(selectionText) {
+    const currentRequest = ++requestId;
+    const target = contextTarget;
+    cardPoint = contextPoint;
+    if (!cardHost || cardHost.hidden) previousFocus = document.activeElement;
+    try {
+      const { settings: saved, exchangeRates } = await chrome.storage.local.get(
+        ["settings", "exchangeRates"],
+      );
+      if (currentRequest !== requestId) return { status: "cancelled" };
+      if (!saved) {
+        throw new Error(
+          "Set your pay, currency, and monthly work hours in the howmuchisit toolbar popup first.",
+        );
       }
-    }
-    const runs = [];
-    let run = [];
-    function flush() {
-      if (run.length) runs.push(run);
-      run = [];
-    }
-    function visit(node) {
-      if (node.nodeType === Node.TEXT_NODE) {
-        if (node.data) run.push(node);
-        return;
+      const settings = core.validateSettings(saved);
+      if (!settings.enabled) {
+        throw new Error(
+          "Conversions are paused. Enable conversions in the howmuchisit toolbar popup.",
+        );
       }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
-      if (isExcluded(node)) {
-        flush();
-        return;
+      if (target instanceof HTMLInputElement && target.type === "password") {
+        throw new Error("Password fields cannot be converted.");
       }
-      const style = getComputedStyle(node);
-      if (style.display === "none" || style.visibility === "hidden") {
-        flush();
-        return;
-      }
-      const boundary = node.tagName === "BR" || isBlock(node);
-      if (boundary) flush();
-      for (const child of node.childNodes) visit(child);
-      if (boundary) flush();
-    }
-    visit(root);
-    flush();
-
-    for (const nodes of runs) {
-      const text = nodes.map((node) => node.data).join("");
-      const prices = core.findPrices(
+      const text = selectionText.trim() || targetText(target);
+      const price = core.resolvePrice(
         text,
         settings.currency,
         navigator.language,
       );
-      for (const price of prices.reverse()) {
-        let offset = 0;
-        for (const node of nodes) {
-          const end = offset + node.length;
-          if (price.end > offset && price.end <= end) {
-            const marker = makeMarker(price);
-            if (marker) {
-              const remainder = node.splitText(price.end - offset);
-              remainder.before(marker);
-            }
-            break;
-          }
-          offset = end;
-        }
-      }
-    }
-  }
-
-  const observer = new MutationObserver((records) => {
-    for (const record of records) {
-      if (
-        record.type === "childList" &&
-        [...record.addedNodes, ...record.removedNodes].every(
-          (node) =>
-            node.nodeType === Node.ELEMENT_NODE &&
-            node.hasAttribute(markerAttribute),
-        )
-      ) {
-        continue;
-      }
-      const target =
-        record.target.nodeType === Node.ELEMENT_NODE
-          ? record.target
-          : record.target.parentElement;
-      if (!target || target.closest(`[${markerAttribute}]`)) continue;
-      let root = target;
-      while (root.parentElement && !isBlock(root)) root = root.parentElement;
-      queue(root);
-    }
-  });
-
-  function observe() {
-    observer.observe(document.documentElement, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["hidden", "class", "style", "contenteditable", "role"],
-    });
-  }
-
-  function update() {
-    timer = null;
-    observer.disconnect();
-    hideTooltip();
-    const roots = [...pending].filter(
-      (root, index, all) =>
-        root.isConnected &&
-        !all.some(
-          (other, otherIndex) => otherIndex !== index && other.contains(root),
+      const conversion = HowMuchIsItExchange.convert(
+        price,
+        settings.currency,
+        exchangeRates,
+      );
+      showCard(
+        core.conversionText(
+          conversion.amount,
+          settings,
+          navigator.language,
+          price.currency !== settings.currency,
         ),
-    );
-    pending.clear();
-    try {
-      for (const marker of markers) {
-        if (
-          !marker.isConnected ||
-          roots.some((root) => root.contains(marker))
-        ) {
-          marker.remove();
-          markers.delete(marker);
-        }
-      }
-      if (settings?.enabled) {
-        for (const root of roots) {
-          if (
-            !root.closest(
-              '[contenteditable]:not([contenteditable="false"]), [role="textbox"]',
-            )
-          ) {
-            scan(root);
-          }
-        }
-      }
+        price.inferred ? `${settings.currency} assumed` : "",
+        HowMuchIsItExchange.note(
+          price,
+          settings.currency,
+          conversion,
+          navigator.language,
+        ),
+      );
+      return { status: "converted" };
     } catch (error) {
-      console.error("howmuchisit: could not annotate prices.", error);
-    } finally {
-      observe();
+      if (currentRequest !== requestId) return { status: "cancelled" };
+      showCard(error.message);
+      return { status: "error", message: error.message };
     }
   }
 
-  function queue(root) {
-    pending.add(root);
-    if (timer === null) timer = setTimeout(update, 100);
-  }
-
-  function applySettings(value) {
-    try {
-      settings = value ? core.validateSettings(value) : null;
-    } catch (error) {
-      settings = null;
-      console.error("howmuchisit: invalid saved settings.", error);
-    }
-    queue(document.body ?? document.documentElement);
-  }
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") hideTooltip();
+  document.addEventListener(
+    "contextmenu",
+    (event) => {
+      const path = event.composedPath();
+      if (cardHost && path.includes(cardHost)) return;
+      contextTarget = path.find((node) => node instanceof Element) ?? null;
+      if (event.clientX === 0 && event.clientY === 0 && contextTarget) {
+        const box = contextTarget.getBoundingClientRect();
+        contextPoint = { x: box.left, y: box.bottom };
+      } else {
+        contextPoint = { x: event.clientX, y: event.clientY };
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape" && cardHost && !cardHost.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeCard();
+      }
+    },
+    true,
+  );
+  window.addEventListener("resize", positionCard);
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (
+      message.type !== "howmuchisit:convert" ||
+      sender.id !== chrome.runtime.id
+    )
+      return;
+    convertContext(message.selectionText ?? "")
+      .then(sendResponse)
+      .catch((error) => {
+        console.error(
+          "howmuchisit: could not display the conversion card.",
+          error,
+        );
+        sendResponse({ status: "unavailable" });
+      });
+    return true;
   });
-  window.addEventListener("scroll", hideTooltip, true);
-  window.addEventListener("resize", hideTooltip);
-  document.addEventListener("visibilitychange", hideTooltip);
-  document.addEventListener("focusin", (event) => {
-    if (activeMarker && event.target !== activeMarker) hideTooltip();
-  });
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.settings)
-      applySettings(changes.settings.newValue);
-  });
-  observe();
-  chrome.storage.local
-    .get("settings")
-    .then(({ settings: value }) => applySettings(value))
-    .catch((error) => {
-      console.error("howmuchisit: could not load settings.", error);
-    });
 })();

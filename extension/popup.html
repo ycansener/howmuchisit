@@ -6,13 +6,14 @@
     <title>howmuchisit</title>
     <link rel="stylesheet" href="popup.css" />
     <script src="core.js" defer></script>
+    <script src="brand.js" defer></script>
     <script src="popup.js" defer></script>
   </head>
   <body>
     <main>
       <header>
         <p class="eyebrow">A LITTLE PERSPECTIVE</p>
-        <h1>howmuchisit<span>*</span></h1>
+        <h1><span data-brand-icon aria-hidden="true"></span>howmuchisit</h1>
         <p>See prices in working time. Keep the price, add perspective.</p>
       </header>
       <form id="settings-form">
@@ -43,16 +44,19 @@
         />
         <label class="toggle" for="enabled">
           <input id="enabled" name="enabled" type="checkbox" checked />
-          Show price markers
+          Enable conversions
         </label>
         <button type="submit">Save settings</button>
         <p id="status" role="status" aria-live="polite"></p>
       </form>
       <aside id="preview" hidden aria-live="polite"></aside>
       <footer>
-        Hover or keyboard-focus a price's <strong>*</strong> to see its cost in
-        work. Other currencies are skipped. Ambiguous symbols use your pay
-        currency when compatible.
+        Select a price, or right-click its text or control, then choose "How
+        much is it?" to see its work cost. Close the card with its X button or
+        Escape. Prices without a currency use your pay currency. Foreign prices
+        use daily cached exchange rates from Frankfurter. Ambiguous symbols use
+        your pay currency when compatible; otherwise, select a price with a
+        currency code.
         <p>
           Your pay and hours stay in this browser. No accounts or analytics.
         </p>
