@@ -1,5 +1,7 @@
 # howmuchisit
 
+A simple browser extension that helps you spend responsibly.
+
 A local-only Chrome and Edge extension that adds a small `*` after prices.
 Hover or keyboard-focus the marker to see **hours:minutes:seconds of work** and
 **the percentage of total monthly work** that the price represents. Prices are
