@@ -11,7 +11,7 @@ const extensionPath = fileURLToPath(
   new URL("../../extension", import.meta.url),
 );
 
-test("installed extension: on-demand context conversion, actual price, controls, errors, and privacy", async () => {
+test("installed extension: selection-only activeTab injection, conversions, errors, and privacy", async () => {
   const profile = await mkdtemp(path.join(tmpdir(), "howmuchisit-test-"));
   const server = createServer((request, response) => {
     response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -21,6 +21,7 @@ test("installed extension: on-demand context conversion, actual price, controls,
       <p id="multi">USD 100 and $50</p>
       <p id="split"><span>$</span><strong>12</strong><sup>.50</sup></p>
       <p id="foreign">EUR 30</p>
+      <p id="usd">USD 75</p>
       <div class="price">EUR <span id="foreign-fragment" class="price-value">30</span></div>
       <p id="bare">75.00</p>
       <p id="none">No amount here</p>
@@ -42,6 +43,7 @@ test("installed extension: on-demand context conversion, actual price, controls,
       headless: true,
       locale: "en-US",
       args: [
+        "--enable-unsafe-extension-debugging",
         `--disable-extensions-except=${extensionPath}`,
         `--load-extension=${extensionPath}`,
       ],
@@ -60,6 +62,13 @@ test("installed extension: on-demand context conversion, actual price, controls,
       context.serviceWorkers()[0] ??
       (await context.waitForEvent("serviceworker"));
     const extensionId = new URL(worker.url()).host;
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+    assert.equal(manifest.content_scripts, undefined);
+    assert.deepEqual(manifest.host_permissions, [
+      "https://api.frankfurter.dev/*",
+    ]);
+    assert.ok(manifest.permissions.includes("activeTab"));
+    assert.ok(manifest.permissions.includes("scripting"));
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${extensionId}/popup.html`);
     const iconSizes = await popup.evaluate(async () => {
@@ -145,13 +154,34 @@ test("installed extension: on-demand context conversion, actual price, controls,
       });
       return tab.id;
     });
+    const denied = await worker.evaluate(async (tabId) => {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => Boolean(globalThis.HowMuchIsItContent),
+        });
+        return false;
+      } catch {
+        return true;
+      }
+    }, tabId);
+    assert.equal(denied, true, "no page access before a user gesture");
 
     async function rightClick(selector) {
       await page.bringToFront();
-      await page.locator(selector).click({ button: "right" });
+      const box = await page.evaluate(() => {
+        const selection = document.getSelection();
+        if (!selection?.rangeCount || selection.isCollapsed) return null;
+        const rect = selection.getRangeAt(0).getBoundingClientRect();
+        return rect.width && rect.height
+          ? { x: rect.left + 1, y: rect.top + rect.height / 2 }
+          : null;
+      });
+      if (box) await page.mouse.click(box.x, box.y, { button: "right" });
+      else await page.locator(selector).click({ button: "right" });
       await page.keyboard.press("Escape");
     }
-    async function invoke(selectionText = "") {
+    async function invoke(selectionText) {
       await worker.evaluate(
         ({ tabId, selectionText }) =>
           handleContextClick(
@@ -164,8 +194,44 @@ test("installed extension: on-demand context conversion, actual price, controls,
     }
     async function convert(selector, selectionText = "") {
       if (await card.isVisible()) await close.click();
+      await page.locator(selector).scrollIntoViewIfNeeded();
+      const selected = await page
+        .locator(selector)
+        .evaluate((element, text) => {
+          document.getSelection().removeAllRanges();
+          element.focus();
+          if (
+            element instanceof HTMLInputElement ||
+            element instanceof HTMLTextAreaElement
+          ) {
+            const start = text ? element.value.indexOf(text) : 0;
+            if (start < 0)
+              throw new Error("Requested selection is not present");
+            element.setSelectionRange(
+              start,
+              text ? start + text.length : element.value.length,
+            );
+            return element.value.slice(
+              element.selectionStart,
+              element.selectionEnd,
+            );
+          }
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          if (text) {
+            const start = element.firstChild.textContent.indexOf(text);
+            if (start < 0)
+              throw new Error("Requested selection is not present");
+            range.setStart(element.firstChild, start);
+            range.setEnd(element.firstChild, start + text.length);
+          }
+          const selection = document.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return selection.toString();
+        }, selectionText);
       await rightClick(selector);
-      await invoke(selectionText);
+      await invoke(selected);
       return message.innerText();
     }
     async function save(currency = "USD", enabled = true) {
@@ -184,7 +250,18 @@ test("installed extension: on-demand context conversion, actual price, controls,
       "right-click alone does not insert UI",
     );
     assert.equal(await page.locator("body").innerHTML(), original);
-    await invoke();
+    const browserCdp = await context.browser().newBrowserCDPSession();
+    const { targetInfos } = await browserCdp.send("Target.getTargets", {
+      filter: [{ type: "tab" }],
+    });
+    const targetInfo = targetInfos.find((target) => target.url === page.url());
+    assert.ok(targetInfo, "shop has a browser tab target");
+    await browserCdp.send("Extensions.triggerAction", {
+      id: extensionId,
+      targetId: targetInfo.targetId,
+    });
+    await page.bringToFront();
+    await convert("#plain");
     assert.match(await message.innerText(), /Set your pay/);
     await close.click();
     await save();
@@ -257,13 +334,15 @@ test("installed extension: on-demand context conversion, actual price, controls,
     );
     assert.match(
       await convert("#foreign-fragment"),
-      /^\u224837.5 USD is;/,
-      "clicked amount includes its surrounding currency",
+      /^30 USD is;/,
+      "only the selected amount is read, not its surrounding currency",
     );
     assert.match(await convert("#none"), /No price found/);
-    assert.match(await convert("#split strong"), /^12.5 USD is;/);
-    assert.match(await convert("#svg-price svg"), /^75 USD is;/);
+    assert.match(await convert("#split"), /^12.5 USD is;/);
+    assert.match(await convert("#svg-price"), /^75 USD is;/);
     assert.match(await convert("#input"), /^75 USD is;/);
+    assert.match(await convert("#input", "75"), /^75 USD is;/);
+    assert.equal(await card.locator(".currency").innerText(), "USD assumed");
     assert.match(await convert("#textarea"), /^75.25 USD is;/);
     assert.match(
       await convert("#password"),
@@ -297,7 +376,7 @@ test("installed extension: on-demand context conversion, actual price, controls,
     await close.click();
     await save("CZK");
     assert.equal(
-      await convert("#multi", "USD 75"),
+      await convert("#usd"),
       "\u22481,500 CZK is;\n80 hours of work\n50% of your salary",
     );
     assert.match(
@@ -319,7 +398,7 @@ test("installed extension: on-demand context conversion, actual price, controls,
       await chrome.storage.local.set({ exchangeRates });
     });
     await context.setOffline(true);
-    assert.match(await convert("#multi", "USD 75"), /^\u22481,500 CZK is;/);
+    assert.match(await convert("#usd"), /^\u22481,500 CZK is;/);
     assert.match(
       await card.locator(".exchange").innerText(),
       /cached rates, refresh overdue/,
@@ -327,10 +406,7 @@ test("installed extension: on-demand context conversion, actual price, controls,
     await context.setOffline(false);
     await close.click();
     await popup.evaluate(() => chrome.storage.local.remove("exchangeRates"));
-    assert.match(
-      await convert("#multi", "USD 75"),
-      /Exchange rates are not available/,
-    );
+    assert.match(await convert("#usd"), /Exchange rates are not available/);
     await close.click();
     await popup.evaluate(
       (exchangeRates) => chrome.storage.local.set({ exchangeRates }),
@@ -405,6 +481,90 @@ test("installed extension: on-demand context conversion, actual price, controls,
       "one background public-table request is reused for every conversion without sending a page URL",
     );
     assert.deepEqual(errors, [], "no extension or page errors");
+    assert.equal(
+      await page.locator('[data-howmuchisit="popup"]').count(),
+      1,
+      "repeated injection reuses one card rather than registering duplicate UIs",
+    );
+
+    await page.reload();
+    assert.equal(await page.locator("[data-howmuchisit]").count(), 0);
+    assert.deepEqual(
+      await worker.evaluate(async (tabId) => {
+        const results = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => Boolean(globalThis.HowMuchIsItContent),
+        });
+        return results.map((entry) => entry.result);
+      }, tabId),
+      [false],
+      "same-origin navigation retains the grant but does not auto-inject the UI",
+    );
+    assert.match(await convert("#plain"), /Set your pay/);
+    await close.click();
+    await page.evaluate(async () => {
+      const frame = document.createElement("iframe");
+      frame.src = "/frame";
+      const loaded = new Promise((resolve) =>
+        frame.addEventListener("load", resolve, { once: true }),
+      );
+      document.body.append(frame);
+      await loaded;
+    });
+    const frameId = await worker.evaluate(async (tabId) => {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: () => ({
+          path: location.pathname,
+          initialized: Boolean(globalThis.HowMuchIsItContent),
+        }),
+      });
+      return results.find(
+        (entry) => entry.result.path === "/frame" && !entry.result.initialized,
+      )?.frameId;
+    }, tabId);
+    assert.ok(
+      Number.isInteger(frameId),
+      "new frames do not auto-inject the UI",
+    );
+    await worker.evaluate(
+      ({ tabId, frameId }) =>
+        handleContextClick(
+          {
+            menuItemId: "howmuchisit-convert",
+            selectionText: "$75",
+            frameId,
+          },
+          { id: tabId },
+        ),
+      { tabId, frameId },
+    );
+    const frame = page.frames().find((frame) => frame.url().endsWith("/frame"));
+    await frame
+      .getByRole("dialog", { name: "howmuchisit work cost" })
+      .waitFor();
+    assert.equal(
+      await card.isVisible(),
+      false,
+      "a same-origin frame request does not open a top-frame card",
+    );
+    await page.goto(`http://localhost:${server.address().port}`);
+    assert.equal(await page.locator("[data-howmuchisit]").count(), 0);
+    assert.equal(
+      await worker.evaluate(async (tabId) => {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId },
+            func: () => Boolean(globalThis.HowMuchIsItContent),
+          });
+          return false;
+        } catch {
+          return true;
+        }
+      }, tabId),
+      true,
+      "navigation to a different origin revokes activeTab access",
+    );
   } finally {
     await context?.close();
     await new Promise((resolve, reject) =>

@@ -69,16 +69,7 @@ function registerContextMenu() {
       {
         id: menuId,
         title: "How much is it?",
-        contexts: [
-          "page",
-          "frame",
-          "selection",
-          "link",
-          "editable",
-          "image",
-          "video",
-          "audio",
-        ],
+        contexts: ["selection"],
         documentUrlPatterns: ["http://*/*", "https://*/*"],
       },
       () => {
@@ -100,13 +91,21 @@ async function handleContextClick(info, tab) {
     return;
   }
   try {
+    if (!info.selectionText?.trim()) {
+      throw new Error("Select a single price before choosing How much is it?.");
+    }
+    const frameId = info.frameId ?? 0;
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [frameId] },
+      files: ["core.js", "exchange.js", "brand.js", "content.js"],
+    });
     const response = await chrome.tabs.sendMessage(
       tab.id,
       {
         type: "howmuchisit:convert",
-        selectionText: info.selectionText ?? "",
+        selectionText: info.selectionText,
       },
-      { frameId: info.frameId ?? 0 },
+      { frameId },
     );
     if (!["converted", "error", "cancelled"].includes(response?.status)) {
       throw new Error("The page did not acknowledge the conversion request.");
@@ -122,7 +121,7 @@ async function handleContextClick(info, tab) {
     await chrome.action.setTitle({
       tabId: tab.id,
       title:
-        "howmuchisit: Reload this tab and try again. Check extension site access if the problem persists.",
+        "howmuchisit: Select a price and try again on a regular web page. Protected pages and cross-origin frames are not supported.",
     });
   }
 }

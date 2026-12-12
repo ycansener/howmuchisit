@@ -3,9 +3,10 @@
 A simple browser extension that helps you spend responsibly.
 
 A local-only Chrome and Edge extension that converts a price into **hours of
-work** and **the percentage of your salary**. Select a price or right-click its
-text/control, then choose **How much is it?**. A floating card shows the actual
-price used and its work cost. Nothing is annotated or changed on page load.
+work** and **the percentage of your salary**. Select a price, right-click the
+selection, then choose **How much is it?**. A floating card shows the actual
+price used and its work cost. No extension scripts run on ordinary pages until
+you invoke the command. Nothing is annotated or changed on page load.
 Foreign prices are converted into your salary currency using daily cached
 reference rates.
 
@@ -15,10 +16,12 @@ reference rates.
 2. Choose **Load unpacked** and select `C:\Projects\howmuchisit\extension`.
 3. Open the extension's toolbar popup. Enter your **net monthly pay**, its
    **currency**, and **total monthly work hours**, then save.
-4. Select a single price and right-click, or right-click the price's text/control
-   directly. Choose **How much is it?**.
+4. Select a single price, including its currency, and right-click the selection.
+   Choose **How much is it?**. A selection is required; the extension does not
+   read unselected text or an entire input value.
 5. Close the card with its X button or Escape. It stays open when clicking
-   elsewhere or scrolling. Run the menu command again to read an updated price.
+   elsewhere or scrolling. Select the updated price and run the command again
+   to update the card.
 
 After updating an existing installation, reload the extension **and existing
 tabs** to activate the context menu and remove the old automatic icons.
@@ -46,14 +49,14 @@ tax, or financial-advice tool.
 - Manifest V3, plain JavaScript, no runtime dependencies or build step.
 - Pay, currency, hours, and the on/off setting stay in `chrome.storage.local`.
   No account, analytics, personal-data backend, or cloud sync.
-- A lightweight listener remembers the right-clicked element and position.
-  Only choosing the context-menu command reads the requested text and settings,
-  performs a conversion, and inserts the floating card. There is no automatic
-  price scanning, mutation observer, text replacement, or price icon injection.
-- Selected text takes priority over the clicked control. Without a selection,
-  reads the clicked element's visible text or input/textarea value. Password
-  fields are excluded. Inline fragments and nearby `price`-named containers
-  help reconstruct split prices. Images and canvas prices cannot be read.
+- Only choosing the selection context-menu command injects the conversion
+  scripts into that frame using temporary `activeTab` access. There are no
+  static content scripts, always-on right-click listeners, automatic price
+  scans, mutation observers, text replacements, or price icon injections.
+- Only text supplied by the browser for the selection is parsed. Include the
+  currency in your selection: surrounding labels and unselected input text are
+  not read. Text split across inline elements works when selected together.
+  Password fields are excluded. Images and canvas prices cannot be read.
 - Currency codes and localized symbols such as `Kč`, `zł`, and `Ft` work before
   or after an amount. Accented symbols support composed and decomposed Unicode.
   Shared symbols such as `$`, `¥`, and `kr` use your pay currency only when
@@ -84,12 +87,16 @@ tax, or financial-advice tool.
   error, never a 1:1 guess. Dates reflect provider publications, which may be
   older on weekends/holidays; these indicative rates exclude card/bank fees.
   Deleting settings removes your private profile but retains this public cache.
-- Requires `storage`, `contextMenus`, `alarms`, access to
-  `https://api.frankfurter.dev/*`, and content-script access to HTTP(S)
-  pages/frames. Browser-internal pages, extension stores, and built-in PDF
-  viewers are not supported. Sites/browser settings can restrict access.
-  If a tab cannot receive a request, a `!` toolbar badge asks you to reload
-  the tab and check site access.
+- Requires `storage`, `contextMenus`, `alarms`, `activeTab`, `scripting`, and
+  host access only to `https://api.frankfurter.dev/*` for exchange rates.
+  No persistent access to all HTTP(S) pages is requested. Chrome grants
+  temporary access to the tab's main-frame origin when you choose the
+  context-menu command; injected UI listeners remain until the document is
+  unloaded, and access is revoked on navigation to a different origin or tab
+  closure. Same-origin frames are supported; cross-origin frames,
+  browser-internal pages, extension stores, and built-in PDF viewers are not.
+  If injection or conversion delivery fails, a `!` toolbar badge explains
+  that you should select a price on a regular web page.
 - Pay and hours are never sent to websites. However, the requested price and
   derived work-cost card are inserted into the page DOM, so the page can read
   them. Do not treat the floating card as a private display.
@@ -108,10 +115,12 @@ npm run check
 `npm test` covers parsing, settings validation, currency conversion/cache
 validation, daily refresh, and service-worker menu registration/routing.
 `npm run test:browser` uses an actual Chromium
-extension context to check settings and on-demand cards, including actual
-right-click target capture and the worker-to-content message path. The native
-menu click is simulated by calling its worker handler; the OS menu UI itself
-is not automated. `npm run format:check` checks source formatting.
+extension context to check settings and on-demand cards, including selection,
+script injection, and the worker-to-content message path. Chrome DevTools
+Protocol triggers the extension action to grant real `activeTab` access without
+adding test host permissions. The context-menu handler is then called directly;
+the OS menu UI itself is not automated. `npm run format:check` checks source
+formatting.
 
 Load `extension` directly after making changes; reload the extension and the
 test tab when modifying its scripts. Do not commit real pay information or

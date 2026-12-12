@@ -27,11 +27,18 @@ settings to the developer or the exchange-rate provider.
 
 ### Page content and conversions
 
-A lightweight listener remembers the element and position you right-clicked in
-the current page. When you choose **How much is it?**, the extension processes
-your selected text or the clicked element's text or form-control value. It may
-read surrounding elements to reconstruct a price split across multiple elements.
-Password inputs are excluded.
+Select a price and right-click the selection, then choose **How much is it?**.
+Only that action injects the conversion scripts into the selected frame using
+temporary `activeTab` access. No extension scripts or right-click listeners are
+automatically loaded into ordinary webpages.
+
+The extension processes only the selected text supplied by the browser for the
+command, not surrounding text or unselected form-control values. It reads
+selection or focused-control geometry to position the card and remembers the
+previously focused element so closing the card can restore focus. Password
+inputs are excluded. Once injected, the UI and its message, resize, and Escape
+key listeners remain available in that document until it is unloaded; repeated
+commands reuse the same UI.
 
 This processing happens locally. The extension does not automatically scan
 pages for prices, record browsing history, or save a history of selected text,
@@ -90,12 +97,17 @@ recipients and is not automatically collected by the extension.
 ## Permissions
 
 - **Storage:** saves your settings and the public exchange-rate cache locally.
-- **Context menus:** provides the right-click **How much is it?** command.
+- **Context menus:** provides **How much is it?** when text is selected.
 - **Alarms:** schedules exchange-rate refreshes.
 - **Access to `api.frankfurter.dev`:** downloads public exchange rates.
-- **Content-script access to HTTP and HTTPS pages and frames:** remembers the
-  right-click target, reads the price you request, and displays the result.
-  This access is not used to monitor or transmit your browsing activity.
+- **Active tab:** allows temporary access to the current tab's main-frame
+  origin after you invoke the extension, instead of requesting persistent access
+  to every website. Access is revoked when the tab closes or navigates to a
+  different origin. The extension uses it for the selection conversion command,
+  not to monitor or transmit browsing activity.
+- **Scripting:** injects the conversion UI into the requested frame only when
+  you choose the selection context-menu command. Cross-origin frames and
+  browser-protected pages are not supported.
 
 ## Retention and your controls
 

@@ -2,10 +2,10 @@
 (() => {
   "use strict";
 
+  if (globalThis.HowMuchIsItContent) return;
+
   const core = HowMuchIsItCore;
-  let contextTarget = null;
-  let contextPoint = { x: 8, y: 8 };
-  let cardPoint = contextPoint;
+  let cardPoint = { x: 8, y: 8 };
   let cardHost = null;
   let cardMessage = null;
   let cardCurrency = null;
@@ -104,69 +104,31 @@
     closeButton.focus({ preventScroll: true });
   }
 
-  function isPriceElement(element) {
-    return (
-      /price/i.test(element.localName) ||
-      [...element.attributes].some(
-        (attribute) =>
-          /price/i.test(attribute.name) || /price/i.test(attribute.value),
-      )
-    );
-  }
-
-  function targetText(target) {
-    if (!target?.isConnected) {
-      throw new Error(
-        "Right-click the current price, or select a single amount first.",
-      );
-    }
-    let fallback = "";
-    for (
-      let element = target;
-      element &&
-      element !== document.body &&
-      element !== document.documentElement;
-      element = element.parentElement
-    ) {
-      if (element instanceof HTMLInputElement) {
-        if (element.type === "password") {
-          throw new Error("Password fields cannot be converted.");
-        }
-        return element.value;
-      }
-      if (element instanceof HTMLTextAreaElement) return element.value;
-      if (element instanceof HTMLSelectElement) {
-        return element.selectedOptions[0]?.textContent ?? "";
-      }
-      const text =
-        typeof element.innerText === "string"
-          ? element.innerText
-          : (element.textContent ?? "");
-      if (!/\d/u.test(text)) continue;
-      fallback = text;
-      if (
-        element.matches("button, [role='button']") ||
-        (![
-          "inline",
-          "contents",
-          "inline-block",
-          "inline-flex",
-          "inline-grid",
-        ].includes(getComputedStyle(element).display) &&
-          (!element.parentElement || !isPriceElement(element.parentElement)))
-      ) {
-        return text;
-      }
-    }
-    return fallback;
+  function selectionPoint() {
+    const active = document.activeElement;
+    const selection = document.getSelection();
+    const box =
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement
+        ? active.getBoundingClientRect()
+        : selection?.rangeCount
+          ? selection.getRangeAt(0).getBoundingClientRect()
+          : null;
+    return box ? { x: box.left, y: box.bottom } : { x: 8, y: 8 };
   }
 
   async function convertContext(selectionText) {
     const currentRequest = ++requestId;
-    const target = contextTarget;
-    cardPoint = contextPoint;
+    cardPoint = selectionPoint();
     if (!cardHost || cardHost.hidden) previousFocus = document.activeElement;
     try {
+      if (!selectionText.trim()) {
+        throw new Error("Select a single price and try again.");
+      }
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && active.type === "password") {
+        throw new Error("Password fields cannot be converted.");
+      }
       const { settings: saved, exchangeRates } = await chrome.storage.local.get(
         ["settings", "exchangeRates"],
       );
@@ -182,12 +144,8 @@
           "Conversions are paused. Enable conversions in the howmuchisit toolbar popup.",
         );
       }
-      if (target instanceof HTMLInputElement && target.type === "password") {
-        throw new Error("Password fields cannot be converted.");
-      }
-      const text = selectionText.trim() || targetText(target);
       const price = core.resolvePrice(
-        text,
+        selectionText.trim(),
         settings.currency,
         navigator.language,
       );
@@ -220,21 +178,6 @@
   }
 
   document.addEventListener(
-    "contextmenu",
-    (event) => {
-      const path = event.composedPath();
-      if (cardHost && path.includes(cardHost)) return;
-      contextTarget = path.find((node) => node instanceof Element) ?? null;
-      if (event.clientX === 0 && event.clientY === 0 && contextTarget) {
-        const box = contextTarget.getBoundingClientRect();
-        contextPoint = { x: box.left, y: box.bottom };
-      } else {
-        contextPoint = { x: event.clientX, y: event.clientY };
-      }
-    },
-    true,
-  );
-  document.addEventListener(
     "keydown",
     (event) => {
       if (event.key === "Escape" && cardHost && !cardHost.hidden) {
@@ -263,4 +206,5 @@
       });
     return true;
   });
+  globalThis.HowMuchIsItContent = true;
 })();

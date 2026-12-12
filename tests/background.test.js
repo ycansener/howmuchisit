@@ -16,6 +16,7 @@ function worker() {
   const listeners = {};
   const menus = [];
   const messages = [];
+  const injections = [];
   const badges = [];
   const titles = [];
   const errors = [];
@@ -67,8 +68,14 @@ function worker() {
     },
     tabs: {
       async sendMessage(...args) {
+        assert.equal(injections.length, messages.length + 1);
         messages.push(args);
         return { status: "converted" };
+      },
+    },
+    scripting: {
+      async executeScript(options) {
+        injections.push(options);
       },
     },
     action: {
@@ -110,6 +117,7 @@ function worker() {
     listeners,
     menus,
     messages,
+    injections,
     badges,
     titles,
     errors,
@@ -122,7 +130,7 @@ function worker() {
   };
 }
 
-test("registers the HTTP(S) selection and control menu on install and startup", async () => {
+test("registers only the HTTP(S) selection menu without injecting on install or startup", async () => {
   const w = worker();
   await w.listeners.installed();
   await w.listeners.startup();
@@ -130,25 +138,17 @@ test("registers the HTTP(S) selection and control menu on install and startup", 
   assert.equal(w.menus.length, 2);
   for (const menu of w.menus) {
     assert.equal(menu.title, "How much is it?");
-    for (const context of [
-      "selection",
-      "page",
-      "frame",
-      "editable",
-      "link",
-      "image",
-    ]) {
-      assert.ok(menu.contexts.includes(context));
-    }
+    assert.deepEqual(Array.from(menu.contexts), ["selection"]);
     assert.deepEqual(Array.from(menu.documentUrlPatterns), [
       "http://*/*",
       "https://*/*",
     ]);
   }
+  assert.equal(w.injections.length, 0);
   assert.deepEqual(w.errors, []);
 });
 
-test("routes selected text only to the clicked tab and frame", async () => {
+test("injects before routing selected text only to the clicked tab and frame", async () => {
   const w = worker();
   await w.listeners.clicked(
     {
@@ -166,24 +166,66 @@ test("routes selected text only to the clicked tab and frame", async () => {
     ],
   ]);
   assert.equal(w.badges[0].text, "");
-  await w.listeners.clicked({ menuItemId: "howmuchisit-convert" }, { id: 0 });
+  assert.deepEqual(JSON.parse(JSON.stringify(w.injections)), [
+    {
+      target: { tabId: 12, frameIds: [7] },
+      files: ["core.js", "exchange.js", "brand.js", "content.js"],
+    },
+  ]);
+  await w.listeners.clicked(
+    { menuItemId: "howmuchisit-convert", selectionText: "10 USD" },
+    { id: 0 },
+  );
   assert.equal(w.messages[1][0], 0);
-  assert.equal(w.messages[1][1].selectionText, "");
+  assert.equal(w.messages[1][1].selectionText, "10 USD");
   assert.equal(w.messages[1][2].frameId, 0);
+  assert.deepEqual(Array.from(w.injections[1].target.frameIds), [0]);
   await w.listeners.clicked({ menuItemId: "unrelated" }, { id: 12 });
   assert.equal(w.messages.length, 2);
+  assert.equal(w.injections.length, 2);
 });
 
-test("reports unavailable pages with a reload/site-access badge instead of failing silently", async () => {
+test("rejects missing or blank selections without injecting or reading the page", async () => {
+  const w = worker();
+  for (const selectionText of [undefined, "", " \n "]) {
+    await w.listeners.clicked(
+      { menuItemId: "howmuchisit-convert", selectionText },
+      { id: 12 },
+    );
+  }
+  assert.equal(w.injections.length, 0);
+  assert.equal(w.messages.length, 0);
+  assert.equal(w.errors.length, 3);
+  assert.ok(w.badges.every((badge) => badge.text === "!"));
+});
+
+test("reports denied injection without trying to message an inaccessible frame", async () => {
+  const w = worker();
+  w.chrome.scripting.executeScript = async () => {
+    throw new Error("Cannot access contents of this page");
+  };
+  await w.listeners.clicked(
+    { menuItemId: "howmuchisit-convert", selectionText: "75 USD" },
+    { id: 12 },
+  );
+  assert.equal(w.messages.length, 0);
+  assert.equal(w.errors.length, 1);
+  assert.equal(w.badges[0].text, "!");
+  assert.match(w.titles[0].title, /Protected pages and cross-origin frames/);
+});
+
+test("reports unavailable receivers with an actionable badge instead of failing silently", async () => {
   const w = worker();
   w.chrome.tabs.sendMessage = async () => {
     throw new Error("No receiver");
   };
-  await w.listeners.clicked({ menuItemId: "howmuchisit-convert" }, { id: 12 });
+  await w.listeners.clicked(
+    { menuItemId: "howmuchisit-convert", selectionText: "75 USD" },
+    { id: 12 },
+  );
   assert.equal(w.errors.length, 1);
   assert.equal(w.badges[0].text, "!");
-  assert.match(w.titles[0].title, /Reload this tab/);
-  assert.match(w.titles[0].title, /site access/);
+  assert.match(w.titles[0].title, /Select a price and try again/);
 });
 
 test("menu registration errors are logged and do not produce duplicate fallback menus", async () => {

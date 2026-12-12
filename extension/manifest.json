@@ -2,8 +2,14 @@
   "manifest_version": 3,
   "name": "howmuchisit",
   "version": "0.1.0",
-  "description": "Right-click a price or selected text to see its cost in work hours and percentage of your salary.",
-  "permissions": ["storage", "contextMenus", "alarms"],
+  "description": "Select a price and right-click to see its cost in work hours and percentage of your salary.",
+  "permissions": [
+    "storage",
+    "contextMenus",
+    "alarms",
+    "activeTab",
+    "scripting"
+  ],
   "host_permissions": ["https://api.frankfurter.dev/*"],
   "icons": {
     "16": "icons/icon-16.png",
@@ -23,13 +29,5 @@
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
-  },
-  "content_scripts": [
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["core.js", "exchange.js", "brand.js", "content.js"],
-      "run_at": "document_start",
-      "all_frames": true
-    }
-  ]
+  }
 }
