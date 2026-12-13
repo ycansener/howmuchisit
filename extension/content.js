@@ -1,4 +1,4 @@
-/* global HowMuchIsItCore, HowMuchIsItExchange, HowMuchIsItBrand, chrome */
+/* global HowMuchIsItCore, HowMuchIsItExchange, HowMuchIsItCart, HowMuchIsItBrand, chrome */
 (() => {
   "use strict";
 
@@ -11,43 +11,137 @@
   let cardCurrency = null;
   let cardExchange = null;
   let closeButton = null;
+  let cartButton = null;
+  let cartStatus = null;
+  let cartItem = null;
+  let toastHost = null;
+  let toastMessage = null;
+  let toastPoint = { x: 8, y: 8 };
+  let toastTimer = null;
   let previousFocus = null;
   let requestId = 0;
 
   function closeCard() {
     requestId++;
+    hideToast();
     if (cardHost) {
       cardHost.hidden = true;
       cardHost.style.setProperty("display", "none", "important");
       cardMessage.textContent = "";
       cardCurrency.textContent = "";
       cardExchange.textContent = "";
+      cartStatus.textContent = "";
+      cartButton.hidden = true;
     }
+    cartItem = null;
     if (previousFocus?.isConnected)
       previousFocus.focus({ preventScroll: true });
     previousFocus = null;
   }
 
-  function positionCard() {
-    if (!cardHost || cardHost.hidden) return;
+  function positionOverlay(host, point, besideSelection = false) {
+    if (!host || host.hidden) return;
     const width = document.documentElement.clientWidth;
-    cardHost.style.setProperty(
+    host.style.setProperty(
       "max-width",
       `${Math.max(1, width - 16)}px`,
       "important",
     );
-    const box = cardHost.getBoundingClientRect();
-    const left = Math.max(8, Math.min(cardPoint.x, width - box.width - 8));
-    const preferred =
-      cardPoint.y + box.height + 8 <= innerHeight
-        ? cardPoint.y + 6
-        : cardPoint.y - box.height - 6;
+    const box = host.getBoundingClientRect();
+    const left = Math.max(8, Math.min(point.x, width - box.width - 8));
+    const preferred = besideSelection
+      ? point.y + box.height + 8 <= innerHeight
+        ? point.y + 6
+        : point.y - box.height - 6
+      : point.y;
     const top = Math.max(8, Math.min(preferred, innerHeight - box.height - 8));
-    cardHost.style.setProperty("left", `${left}px`, "important");
-    cardHost.style.setProperty("top", `${top}px`, "important");
+    host.style.setProperty("left", `${left}px`, "important");
+    host.style.setProperty("top", `${top}px`, "important");
   }
 
-  function showCard(message, currencyNote = "", exchangeNote = "") {
+  function positionCard() {
+    positionOverlay(cardHost, cardPoint, true);
+  }
+
+  function hideToast() {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    if (!toastHost) return;
+    toastHost.hidden = true;
+    toastHost.style.setProperty("display", "none", "important");
+    toastMessage.textContent = "";
+  }
+
+  function showToast(message, error = false, duration = 3000) {
+    hideToast();
+    if (!toastHost) {
+      toastHost = document.createElement("div");
+      toastHost.setAttribute("data-howmuchisit", "toast");
+      toastHost.style.cssText =
+        "all: initial !important; display: none !important; position: fixed !important; z-index: 2147483647 !important; width: 280px !important; max-width: calc(100vw - 16px) !important; pointer-events: none !important;";
+      const shadow = toastHost.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent =
+        "div { box-sizing: border-box; padding: 12px 14px; border: 1px solid #52786a; border-radius: 10px; background: #172f2b; color: #eef4ed; box-shadow: 0 8px 28px #0004; font: 14px/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }" +
+        "div[data-error='true'] { color: #ffb4a4; border-color: #c87768; }";
+      toastMessage = document.createElement("div");
+      toastMessage.setAttribute("aria-atomic", "true");
+      shadow.append(style, toastMessage);
+    }
+    if (!toastHost.isConnected) document.documentElement.append(toastHost);
+    toastMessage.setAttribute("role", error ? "alert" : "status");
+    toastMessage.setAttribute("aria-live", error ? "assertive" : "polite");
+    toastMessage.dataset.error = String(error);
+    toastMessage.textContent = message;
+    toastHost.hidden = false;
+    toastHost.style.setProperty("display", "block", "important");
+    positionOverlay(toastHost, toastPoint);
+    if (duration) toastTimer = setTimeout(hideToast, duration);
+  }
+
+  async function addToCart() {
+    const item = cartItem;
+    if (!item) return;
+    const box = cardHost.getBoundingClientRect();
+    closeCard();
+    const currentRequest = requestId;
+    toastPoint = { x: box.left, y: box.top };
+    showToast("Adding to Smart Cart...", false, 0);
+    try {
+      const current = HowMuchIsItCart.product(window.top.location.href);
+      if (current.url !== new URL(item.url).href.replace(/#.*$/u, "")) {
+        throw new Error(
+          "The page changed. Select the product price again before adding it.",
+        );
+      }
+      const response = await chrome.runtime.sendMessage({
+        type: "howmuchisit:cart-add",
+        ...item,
+        title: document.title,
+        siteName:
+          document.querySelector('meta[property="og:site_name"]')?.content ??
+          "",
+      });
+      if (response?.status !== "added") {
+        throw new Error(
+          response?.message ?? "Smart Cart did not acknowledge this item.",
+        );
+      }
+      if (currentRequest === requestId) {
+        showToast(`Added to Smart Cart. Quantity: ${response.quantity}.`);
+      }
+    } catch (error) {
+      if (currentRequest === requestId) showToast(error.message, true, 5000);
+    }
+  }
+
+  function showCard(
+    message,
+    currencyNote = "",
+    exchangeNote = "",
+    item = null,
+  ) {
+    hideToast();
     if (!cardHost) {
       cardHost = document.createElement("div");
       cardHost.id = "howmuchisit-work-cost";
@@ -66,8 +160,12 @@
         "button { margin-left: auto; border: 0; border-radius: 6px; background: transparent; color: #fff; font: 22px/1 system-ui, sans-serif; width: 30px; height: 30px; flex: none; cursor: pointer; }" +
         "button:hover { background: #ffffff18; }" +
         "button:focus-visible { outline: 2px solid #d7a773; outline-offset: 2px; }" +
+        ".add-cart { display: block; margin: 14px 0 0; width: 100%; height: auto; min-height: 36px; border: 1px solid #52786a; background: #284c40; font: 600 13px/1.5 system-ui, sans-serif; }" +
+        ".add-cart:disabled { opacity: .6; cursor: wait; }" +
+        "[hidden] { display: none !important; }" +
         "p { margin: 14px 0 0; white-space: pre-line; overflow-wrap: anywhere; font-size: 17px; line-height: 1.7; font-weight: 550; }" +
-        ".exchange { font-size: 11px; line-height: 1.5; font-weight: 400; color: #c1d0c4; }";
+        ".exchange, .cart-status { font-size: 11px; line-height: 1.5; font-weight: 400; color: #c1d0c4; }" +
+        ".cart-status[data-error='true'] { color: #ffb4a4; }";
       const panel = document.createElement("section");
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-label", "howmuchisit work cost");
@@ -90,7 +188,23 @@
       cardMessage.setAttribute("aria-live", "polite");
       cardExchange = document.createElement("p");
       cardExchange.className = "exchange";
-      panel.append(header, cardMessage, cardExchange);
+      cartButton = document.createElement("button");
+      cartButton.type = "button";
+      cartButton.className = "add-cart";
+      cartButton.textContent = "Add to cart";
+      cartButton.addEventListener("click", (event) => {
+        if (!event.isTrusted) {
+          cartStatus.textContent =
+            "Use the Add to cart button yourself to save this item.";
+          cartStatus.dataset.error = "true";
+          return;
+        }
+        addToCart();
+      });
+      cartStatus = document.createElement("p");
+      cartStatus.className = "cart-status";
+      cartStatus.setAttribute("role", "status");
+      panel.append(header, cardMessage, cardExchange, cartButton, cartStatus);
       shadow.append(style, panel);
     }
     if (!cardHost.isConnected) document.documentElement.append(cardHost);
@@ -98,6 +212,10 @@
     cardCurrency.textContent = currencyNote;
     cardExchange.textContent = exchangeNote;
     cardExchange.hidden = !exchangeNote;
+    cartItem = item;
+    cartButton.hidden = !item;
+    cartButton.disabled = false;
+    cartStatus.textContent = "";
     cardHost.hidden = false;
     cardHost.style.setProperty("display", "block", "important");
     positionCard();
@@ -122,6 +240,7 @@
     cardPoint = selectionPoint();
     if (!cardHost || cardHost.hidden) previousFocus = document.activeElement;
     try {
+      const pageUrl = window.top.location.href;
       if (!selectionText.trim()) {
         throw new Error("Select a single price and try again.");
       }
@@ -168,6 +287,7 @@
           conversion,
           navigator.language,
         ),
+        { url: pageUrl, price },
       );
       return { status: "converted" };
     } catch (error) {
@@ -184,11 +304,19 @@
         event.preventDefault();
         event.stopPropagation();
         closeCard();
+      } else if (event.key === "Escape" && toastHost && !toastHost.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        requestId++;
+        hideToast();
       }
     },
     true,
   );
-  window.addEventListener("resize", positionCard);
+  window.addEventListener("resize", () => {
+    positionCard();
+    positionOverlay(toastHost, toastPoint);
+  });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (
       message.type !== "howmuchisit:convert" ||

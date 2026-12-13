@@ -1,6 +1,6 @@
 # Privacy Policy for howmuchisit
 
-**Effective date: December 12, 2026**
+**Effective date: December 13, 2026**
 
 This policy explains how the howmuchisit browser extension handles information.
 The extension is maintained by [@ycansener](https://github.com/ycansener) and
@@ -8,8 +8,9 @@ converts prices into working time and a percentage of your monthly pay.
 
 ## Summary
 
-Your pay, work hours, and settings stay in your browser. The extension does not
-send them, selected text, or browsing activity to the developer. It has no
+Your pay, work hours, settings, and explicitly saved Smart Cart items stay in
+your browser. The extension does not send them, selected text, or browsing
+activity to the developer. It has no
 accounts, analytics, advertising, tracking, or developer-operated backend.
 It contacts a third-party service to download public exchange rates.
 Conversion results are displayed within the webpage and can be read by that
@@ -32,8 +33,10 @@ Only that action injects the conversion scripts into the selected frame using
 temporary `activeTab` access. No extension scripts or right-click listeners are
 automatically loaded into ordinary webpages.
 
-The extension processes only the selected text supplied by the browser for the
-command, not surrounding text or unselected form-control values. It reads
+For price calculations, the extension processes only the selected text supplied
+by the browser for the command, not surrounding text or unselected form-control
+values. It captures the current page URL with the conversion snapshot so a later
+Smart Cart addition can be associated with the correct product. It reads
 selection or focused-control geometry to position the card and remembers the
 previously focused element so closing the card can restore focus. Password
 inputs are excluded. Once injected, the UI and its message, resize, and Escape
@@ -41,9 +44,37 @@ key listeners remain available in that document until it is unloaded; repeated
 commands reuse the same UI.
 
 This processing happens locally. The extension does not automatically scan
-pages for prices, record browsing history, or save a history of selected text,
-prices, or conversions. It uses your browser's language and locale locally to
-interpret and format amounts.
+pages for prices or record browsing history. Outside items you explicitly add to
+Smart Cart, it does not save selected text, prices, or conversion history. It
+uses your browser's language and locale locally to interpret and format amounts.
+
+### Smart Cart
+
+When you click **Add to cart** on a work-cost card, the extension checks the
+current page URL for product-page hints and stores the product URL, selected unit
+price and currency, quantity, page title, and site name when available from the
+page's `og:site_name` metadata. These records are stored in `chrome.storage.local`
+and used to group items, calculate totals, and provide links back to products.
+Adding the same URL again updates its selected price and increases its quantity.
+
+The extension does not send these records to the developer, Frankfurter, or
+other stores, or fetch product pages to refresh prices. The site name and title
+are read from the page only when adding an item. Product links omit fragments but
+retain query parameters, which may contain tracking or other site-specific
+information. The original page URL, including its fragment, is also retained
+locally for favicon lookup. Avoid saving links containing information you do not
+want retained in your browser profile.
+
+Choosing **Open product** navigates a new browser tab to the saved URL. That
+website receives a normal visit and any information in the URL under its own
+privacy practices. Salary settings and cart totals are not attached to that link
+by the extension. Smart Cart does not place orders or submit payment information.
+
+Website icons in Smart Cart are requested from Chrome's built-in favicon
+service using a saved product URL. This uses local browser favicon data (or a
+browser-provided default icon), not a third-party icon service or an automatic
+request to each saved website. The extension does not enumerate your browsing
+history to display these icons.
 
 ### Results visible to websites
 
@@ -51,7 +82,10 @@ The floating conversion card is inserted into the webpage's document. The
 website can read the displayed price, currency, working time, salary percentage,
 and exchange-rate information. Although your saved pay and hours are not
 directly exposed, these results may allow a website to infer information about
-your pay or hourly earnings. Do not treat the card as a private display.
+your pay or hourly earnings. The page can also observe the Add to cart button
+and its confirmation or error toast, including the saved quantity for that product. The full cart is
+displayed in the extension popup, not injected into websites. Do not treat the
+floating card as a private display.
 
 ## Exchange-rate requests
 
@@ -79,9 +113,9 @@ retention.
 ## Sharing and other services
 
 The developer does not receive, sell, rent, or transfer your locally stored
-settings or processed page content. The extension does not use personal
+settings, cart records, or processed page content. The extension does not use personal
 information for advertising, profiling, creditworthiness, lending, or purposes
-unrelated to its price-to-work-cost functionality.
+unrelated to its price-to-work-cost and Smart Cart functionality.
 
 If you choose an external link, such as **Buy me a coffee**, your browser opens
 that third-party website. No salary settings or conversion data are attached to
@@ -96,9 +130,12 @@ recipients and is not automatically collected by the extension.
 
 ## Permissions
 
-- **Storage:** saves your settings and the public exchange-rate cache locally.
+- **Storage:** saves your settings, Smart Cart items, and the public exchange-rate
+  cache locally.
 - **Context menus:** provides **How much is it?** when text is selected.
 - **Alarms:** schedules exchange-rate refreshes.
+- **Favicons:** reads browser-cached website icons for the sites saved in
+  Smart Cart. This does not grant persistent access to webpages.
 - **Access to `api.frankfurter.dev`:** downloads public exchange rates.
 - **Active tab:** allows temporary access to the current tab's main-frame
   origin after you invoke the extension, instead of requesting persistent access
@@ -111,12 +148,16 @@ recipients and is not automatically collected by the extension.
 
 ## Retention and your controls
 
-Your settings remain locally stored until you replace or delete them, or the
-browser removes the extension's data. The public exchange-rate table and its
+Your settings and Smart Cart records remain locally stored until you replace or
+delete them, or the browser removes the extension's data. The public exchange-rate table and its
 download timestamp remain cached until replaced or removed.
 
 - Use **Delete saved settings** in the toolbar popup to remove your saved pay,
-  currency, work hours, and enabled setting. This retains the public rate cache.
+  currency, work hours, and enabled setting. This retains Smart Cart items and
+  the public rate cache.
+- Use **Remove** for individual Smart Cart items or **Empty cart** in the
+  Smart Cart tab, followed by confirmation, to remove all cart records. Removing cart records does not
+  remove your pay settings or the public exchange-rate cache.
 - Clear **Enable conversions** and save to pause conversions and prevent new
   scheduled rate downloads while disabled. A download already in progress may
   finish.

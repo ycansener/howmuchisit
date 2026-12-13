@@ -1,14 +1,16 @@
 {
   "manifest_version": 3,
   "name": "howmuchisit",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "minimum_chrome_version": "103",
   "description": "Select a price and right-click to see its cost in work hours and percentage of your salary.",
   "permissions": [
     "storage",
     "contextMenus",
     "alarms",
     "activeTab",
-    "scripting"
+    "scripting",
+    "favicon"
   ],
   "host_permissions": ["https://api.frankfurter.dev/*"],
   "icons": {

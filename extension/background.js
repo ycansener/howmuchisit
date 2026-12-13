@@ -1,11 +1,61 @@
-/* global chrome, importScripts, HowMuchIsItExchange */
+/* global chrome, importScripts, HowMuchIsItExchange, HowMuchIsItCart */
 "use strict";
 
-importScripts("exchange.js");
+importScripts("core.js", "exchange.js", "cart.js");
 
 const menuId = "howmuchisit-convert";
 const ratesAlarm = "howmuchisit-daily-rates";
 let ratesRefresh = null;
+let cartMutation = Promise.resolve();
+
+function changeCart(message, sender) {
+  const adding = message.type === "howmuchisit:cart-add";
+  if (adding) {
+    if (!Number.isInteger(sender.tab?.id)) {
+      throw new Error("Add items from a product's work-cost card.");
+    }
+    const current = HowMuchIsItCart.product(sender.tab.url);
+    if (
+      new URL(message.url).origin !== new URL(sender.url).origin ||
+      HowMuchIsItCart.product(message.url).url !== current.url
+    ) {
+      throw new Error(
+        "The page changed. Select the product price again before adding it.",
+      );
+    }
+  } else if (sender.url !== chrome.runtime.getURL("popup.html")) {
+    throw new Error("Manage Smart Cart from the extension popup.");
+  }
+  const result = cartMutation.then(async () => {
+    if (message.type === "howmuchisit:cart-clear") {
+      await chrome.storage.local.remove("smartCart");
+      return { status: "updated" };
+    }
+    const { smartCart } = await chrome.storage.local.get("smartCart");
+    const items = HowMuchIsItCart.validate(smartCart);
+    let next;
+    if (adding)
+      next = HowMuchIsItCart.add(items, { ...message, url: sender.tab.url });
+    else if (message.type === "howmuchisit:cart-quantity")
+      next = HowMuchIsItCart.update(items, message.url, message.quantity);
+    else next = HowMuchIsItCart.remove(items, message.url);
+    await chrome.storage.local.set({ smartCart: next });
+    return {
+      status: adding ? "added" : "updated",
+      quantity: adding
+        ? next.find(
+            (item) => item.url === HowMuchIsItCart.product(message.url).url,
+          ).quantity
+        : undefined,
+    };
+  });
+  // A rejected mutation must not block later requests; its caller still receives the error.
+  cartMutation = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
 
 async function fetchRatesIfDue() {
   const { settings, exchangeRates } = await chrome.storage.local.get([
@@ -97,7 +147,7 @@ async function handleContextClick(info, tab) {
     const frameId = info.frameId ?? 0;
     await chrome.scripting.executeScript({
       target: { tabId: tab.id, frameIds: [frameId] },
-      files: ["core.js", "exchange.js", "brand.js", "content.js"],
+      files: ["core.js", "exchange.js", "cart.js", "brand.js", "content.js"],
     });
     const response = await chrome.tabs.sendMessage(
       tab.id,
@@ -139,11 +189,24 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id) return;
   if (
-    message.type !== "howmuchisit:refresh-rates" ||
-    sender.id !== chrome.runtime.id
-  )
-    return;
+    [
+      "howmuchisit:cart-add",
+      "howmuchisit:cart-quantity",
+      "howmuchisit:cart-remove",
+      "howmuchisit:cart-clear",
+    ].includes(message.type)
+  ) {
+    Promise.resolve()
+      .then(() => changeCart(message, sender))
+      .then(sendResponse)
+      .catch((error) =>
+        sendResponse({ status: "error", message: error.message }),
+      );
+    return true;
+  }
+  if (message.type !== "howmuchisit:refresh-rates") return;
   refreshExchangeRates()
     .then(sendResponse)
     .catch((error) => {

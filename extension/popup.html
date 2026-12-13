@@ -3,9 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>howmuchisit</title>
+    <title>how much is it</title>
     <link rel="stylesheet" href="popup.css" />
     <script src="core.js" defer></script>
+    <script src="exchange.js" defer></script>
+    <script src="cart.js" defer></script>
     <script src="brand.js" defer></script>
     <script src="popup.js" defer></script>
   </head>
@@ -13,57 +15,147 @@
     <main>
       <header>
         <p class="eyebrow">A LITTLE PERSPECTIVE</p>
-        <h1><span data-brand-icon aria-hidden="true"></span>howmuchisit</h1>
+        <h1><span data-brand-icon aria-hidden="true"></span>how much is it</h1>
         <p>See prices in working time. Keep the price, add perspective.</p>
       </header>
-      <form id="settings-form">
-        <label for="monthly-pay">Net monthly pay</label>
-        <input
-          id="monthly-pay"
-          name="monthlyPay"
-          type="number"
-          min="0"
-          step="any"
-          placeholder="e.g. 3000"
-          required
-        />
-        <label for="currency">Pay currency</label>
-        <select id="currency" name="currency" required>
-          <option value="">Choose your currency</option>
-        </select>
-        <label for="monthly-hours">Total work hours per month</label>
-        <input
-          id="monthly-hours"
-          name="monthlyHours"
-          type="number"
-          min="0"
-          max="744"
-          step="any"
-          placeholder="e.g. 160"
-          required
-        />
-        <label class="toggle" for="enabled">
-          <input id="enabled" name="enabled" type="checkbox" checked />
-          Enable conversions
-        </label>
-        <button type="submit">Save settings</button>
-        <p id="status" role="status" aria-live="polite"></p>
-      </form>
-      <aside id="preview" hidden aria-live="polite"></aside>
-      <footer>
-        Select a single price, including its currency, then right-click the
-        selection and choose "How much is it?" to see its work cost. Close the
-        card with its X button or Escape. Prices without a currency use your pay
-        currency. Foreign prices use daily cached exchange rates from
-        Frankfurter. Ambiguous symbols use your pay currency when compatible;
-        otherwise, select a price with a currency code.
-        <p>
-          Your pay and hours stay in this browser. No accounts or analytics.
+      <div class="tab-row">
+        <nav class="tabs" role="tablist" aria-label="Extension pages">
+          <button
+            id="cart-tab"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="cart-panel"
+          >
+            Smart Cart
+          </button>
+          <button
+            id="settings-tab"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="settings-panel"
+            tabindex="-1"
+          >
+            Settings
+          </button>
+        </nav>
+        <a
+          class="coffee-button"
+          href="https://buymeacoffee.com/ycansener"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M5 8h12v8a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4Z" />
+            <path d="M17 9h1a3 3 0 1 1 0 6h-1M8 3v2m4-2v2M3 20h16" />
+          </svg>
+          Buy me a coffee
+          <span class="visually-hidden">(opens in a new tab)</span>
+        </a>
+      </div>
+      <section id="cart-panel" role="tabpanel" aria-labelledby="cart-tab">
+        <div class="cart-heading">
+          <h2>Smart Cart</h2>
+          <button id="cart-clear" type="button" disabled>Empty cart</button>
+        </div>
+        <p id="cart-empty">
+          Your cart is empty. Add a selected price from a product's work-cost
+          card.
         </p>
-        <button id="reset" type="button" class="secondary">
-          Delete saved settings
-        </button>
-      </footer>
+        <aside
+          id="cart-total"
+          aria-label="Cart total"
+          aria-live="polite"
+          hidden
+        ></aside>
+        <div id="cart-groups"></div>
+        <p id="cart-status" role="status" aria-live="polite"></p>
+      </section>
+      <section
+        id="settings-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab"
+        hidden
+      >
+        <form id="settings-form">
+          <label for="monthly-pay">Net monthly pay</label>
+          <input
+            id="monthly-pay"
+            name="monthlyPay"
+            type="number"
+            min="0"
+            step="any"
+            placeholder="e.g. 3000"
+            required
+          />
+          <label for="currency">Pay currency</label>
+          <select id="currency" name="currency" required>
+            <option value="">Choose your currency</option>
+          </select>
+          <label for="monthly-hours">Total work hours per month</label>
+          <input
+            id="monthly-hours"
+            name="monthlyHours"
+            type="number"
+            min="0"
+            max="744"
+            step="any"
+            placeholder="e.g. 160"
+            required
+          />
+          <label class="toggle" for="enabled">
+            <input id="enabled" name="enabled" type="checkbox" checked />
+            Enable conversions
+          </label>
+          <button type="submit">Save settings</button>
+          <p id="status" role="status" aria-live="polite"></p>
+        </form>
+        <aside id="preview" hidden aria-live="polite"></aside>
+        <footer>
+          Select a single price, including its currency, then right-click the
+          selection and choose "How much is it?" to see its work cost. Close the
+          card with its X button or Escape. Prices without a currency use your
+          pay currency. Foreign prices use daily cached exchange rates from
+          Frankfurter. Ambiguous symbols use your pay currency when compatible;
+          otherwise, select a price with a currency code.
+          <p>
+            Your pay and hours stay in this browser. No accounts or analytics.
+          </p>
+          <button id="reset" type="button" class="secondary">
+            Delete saved settings
+          </button>
+        </footer>
+      </section>
+      <dialog
+        id="cart-confirm"
+        role="alertdialog"
+        aria-labelledby="cart-confirm-title"
+        aria-describedby="cart-confirm-description"
+      >
+        <h3 id="cart-confirm-title">Empty Smart Cart?</h3>
+        <p id="cart-confirm-description">
+          This removes all saved items. Your pay settings and exchange rates
+          will stay unchanged.
+        </p>
+        <div class="cart-confirm-actions">
+          <button id="cart-cancel" type="button" autofocus>Cancel</button>
+          <button id="cart-confirm-clear" class="confirm-clear" type="button">
+            Empty cart
+          </button>
+        </div>
+      </dialog>
     </main>
   </body>
 </html>

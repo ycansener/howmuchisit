@@ -70,7 +70,59 @@ test("installed extension: selection-only activeTab injection, conversions, erro
     assert.ok(manifest.permissions.includes("activeTab"));
     assert.ok(manifest.permissions.includes("scripting"));
     const popup = await context.newPage();
+    await popup.setViewportSize({ width: 360, height: 600 });
     await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    const coffee = popup.getByRole("link", {
+      name: "Buy me a coffee (opens in a new tab)",
+      exact: true,
+    });
+    assert.equal(await coffee.isVisible(), true);
+    for (const colorScheme of ["light", "dark"]) {
+      await popup.emulateMedia({ colorScheme });
+      assert.equal(
+        await coffee.evaluate((link) => {
+          const rect = link.getBoundingClientRect();
+          const tabs = document.querySelector(".tabs").getBoundingClientRect();
+          return (
+            window.scrollY === 0 &&
+            rect.top >= 0 &&
+            Math.abs(rect.top - tabs.top) <= 1 &&
+            rect.bottom <= window.innerHeight &&
+            rect.left >= tabs.right &&
+            rect.right <= window.innerWidth &&
+            document.documentElement.scrollWidth <= window.innerWidth
+          );
+        }),
+        true,
+        `coffee link is the third control beside the tabs without overflow in ${colorScheme} mode`,
+      );
+    }
+    await coffee.focus();
+    assert.equal(
+      await coffee.evaluate((link) => link === document.activeElement),
+      true,
+    );
+    await context.route("https://buymeacoffee.com/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<h1>Support page</h1>",
+      }),
+    );
+    const [supportPage] = await Promise.all([
+      context.waitForEvent("page"),
+      coffee.press("Enter"),
+    ]);
+    await supportPage.waitForLoadState();
+    assert.equal(supportPage.url(), "https://buymeacoffee.com/ycansener");
+    assert.equal(await supportPage.evaluate(() => window.opener), null);
+    await supportPage.close();
+    assert.equal(
+      await popup
+        .getByRole("tab", { name: "Smart Cart", exact: true })
+        .getAttribute("aria-selected"),
+      "true",
+      "the support link does not change the selected tab",
+    );
     const iconSizes = await popup.evaluate(async () => {
       const manifest = chrome.runtime.getManifest();
       const results = [];
@@ -235,6 +287,7 @@ test("installed extension: selection-only activeTab injection, conversions, erro
       return message.innerText();
     }
     async function save(currency = "USD", enabled = true) {
+      await popup.getByRole("tab", { name: "Settings", exact: true }).click();
       await popup.locator("#monthly-pay").fill("3000");
       await popup.locator("#monthly-hours").fill("160");
       await popup.locator("#currency").selectOption(currency);
@@ -263,6 +316,11 @@ test("installed extension: selection-only activeTab injection, conversions, erro
     await page.bringToFront();
     await convert("#plain");
     assert.match(await message.innerText(), /Set your pay/);
+    assert.equal(
+      await card.getByRole("button", { name: "Add to cart" }).isVisible(),
+      false,
+      "an error card cannot add an item",
+    );
     await close.click();
     await save();
     await popup.waitForFunction(async () => {

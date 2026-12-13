@@ -11,6 +11,14 @@ const exchangeSource = await readFile(
   new URL("../extension/exchange.js", import.meta.url),
   "utf8",
 );
+const coreSource = await readFile(
+  new URL("../extension/core.js", import.meta.url),
+  "utf8",
+);
+const cartSource = await readFile(
+  new URL("../extension/cart.js", import.meta.url),
+  "utf8",
+);
 
 function worker() {
   const listeners = {};
@@ -35,6 +43,7 @@ function worker() {
       onInstalled: event("installed"),
       onStartup: event("startup"),
       onMessage: event("message"),
+      getURL: (path) => `chrome-extension://test-extension/${path}`,
     },
     storage: {
       local: {
@@ -43,6 +52,9 @@ function worker() {
         },
         async set(values) {
           Object.assign(data, values);
+        },
+        async remove(key) {
+          delete data[key];
         },
       },
     },
@@ -90,6 +102,7 @@ function worker() {
   const context = vm.createContext({
     chrome,
     AbortSignal,
+    URL,
     fetch: async (...args) => {
       requests.push(args);
       return {
@@ -102,8 +115,13 @@ function worker() {
         },
       };
     },
-    importScripts() {
-      vm.runInContext(exchangeSource, context);
+    importScripts(...files) {
+      const sources = {
+        "core.js": coreSource,
+        "exchange.js": exchangeSource,
+        "cart.js": cartSource,
+      };
+      for (const file of files) vm.runInContext(sources[file], context);
     },
     console: {
       error(...args) {
@@ -126,6 +144,16 @@ function worker() {
     alarms,
     context,
     refresh: () => vm.runInContext("refreshExchangeRates()", context),
+    send: (
+      message,
+      sender = {
+        id: "test-extension",
+        url: "chrome-extension://test-extension/popup.html",
+      },
+    ) =>
+      new Promise((resolve) => {
+        assert.equal(listeners.message(message, sender, resolve), true);
+      }),
     resets: () => resets,
   };
 }
@@ -169,7 +197,7 @@ test("injects before routing selected text only to the clicked tab and frame", a
   assert.deepEqual(JSON.parse(JSON.stringify(w.injections)), [
     {
       target: { tabId: 12, frameIds: [7] },
-      files: ["core.js", "exchange.js", "brand.js", "content.js"],
+      files: ["core.js", "exchange.js", "cart.js", "brand.js", "content.js"],
     },
   ]);
   await w.listeners.clicked(
@@ -283,8 +311,125 @@ test("keeps the previous snapshot on refresh failure and exposes a visible error
       true,
     );
   });
+
   assert.equal(response.status, "error");
   assert.match(response.message, /HTTP 503/);
   assert.equal(w.data.exchangeRates, previous);
   assert.equal(w.errors.length, 1);
+});
+
+const productUrl = "https://shop.test/products/chair-123";
+const productSender = {
+  id: "test-extension",
+  url: productUrl,
+  tab: { id: 12, url: productUrl },
+};
+const cartMessage = {
+  type: "howmuchisit:cart-add",
+  url: productUrl,
+  title: "Chair",
+  siteName: "Shop",
+  price: { amount: 75, currency: "USD" },
+};
+
+test("serializes concurrent cart additions and persists quantity edits and removals", async () => {
+  const w = worker();
+  const responses = await Promise.all(
+    Array.from({ length: 3 }, () => w.send(cartMessage, productSender)),
+  );
+  assert.ok(responses.every((response) => response.status === "added"));
+  assert.equal(w.data.smartCart.length, 1);
+  assert.equal(w.data.smartCart[0].quantity, 3);
+  assert.equal(
+    responses[0].items,
+    undefined,
+    "the webpage does not receive the full cart",
+  );
+  assert.equal(
+    (
+      await w.send({
+        type: "howmuchisit:cart-quantity",
+        url: productUrl,
+        quantity: 5,
+      })
+    ).status,
+    "updated",
+  );
+  assert.equal(w.data.smartCart[0].quantity, 5);
+  assert.equal(
+    (await w.send({ type: "howmuchisit:cart-remove", url: productUrl })).status,
+    "updated",
+  );
+  assert.equal(w.data.smartCart.length, 0);
+});
+
+test("checks the actual product tab URL and refuses spoofed or unauthorized cart changes", async () => {
+  const w = worker();
+  const listing = await w.send(cartMessage, {
+    ...productSender,
+    tab: { id: 12, url: "https://shop.test/search?q=chair" },
+  });
+  assert.match(listing.message, /product display page/);
+  const changed = await w.send(cartMessage, {
+    ...productSender,
+    tab: { id: 12, url: "https://shop.test/products/table" },
+  });
+  assert.match(changed.message, /page changed/);
+  const managedFromPage = await w.send(
+    { type: "howmuchisit:cart-clear" },
+    productSender,
+  );
+  assert.match(managedFromPage.message, /extension popup/);
+  assert.equal(w.data.smartCart, undefined);
+});
+
+test("favicon lookup uses the browser's actual product URL, not supplied lookup metadata", async () => {
+  const w = worker();
+  const actualUrl = `${productUrl}#price`;
+  const response = await w.send(
+    {
+      ...cartMessage,
+      url: `${productUrl}#different-fragment`,
+      faviconPageUrl: "https://other.test/products/table",
+    },
+    {
+      ...productSender,
+      url: actualUrl,
+      tab: { ...productSender.tab, url: actualUrl },
+    },
+  );
+  assert.equal(response.status, "added");
+  assert.equal(w.data.smartCart[0].url, productUrl);
+  assert.equal(w.data.smartCart[0].faviconPageUrl, actualUrl);
+});
+
+test("shows storage and validation errors and lets subsequent operations or explicit clearing recover", async () => {
+  const w = worker();
+  const set = w.chrome.storage.local.set;
+  w.chrome.storage.local.set = async () => {
+    throw new Error("Storage quota exceeded");
+  };
+  assert.match(
+    (await w.send(cartMessage, productSender)).message,
+    /quota exceeded/,
+  );
+  w.chrome.storage.local.set = set;
+  assert.equal((await w.send(cartMessage, productSender)).status, "added");
+  assert.match(
+    (
+      await w.send({
+        type: "howmuchisit:cart-quantity",
+        url: productUrl,
+        quantity: 0,
+      })
+    ).message,
+    /Quantity/,
+  );
+  assert.equal(w.data.smartCart[0].quantity, 1);
+  w.data.smartCart = { invalid: true };
+  assert.equal(
+    (await w.send({ type: "howmuchisit:cart-clear" })).status,
+    "updated",
+  );
+  assert.equal(w.data.smartCart, undefined);
 });

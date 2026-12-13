@@ -14,7 +14,7 @@ reference rates.
 
 1. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
 2. Choose **Load unpacked** and select `C:\Projects\howmuchisit\extension`.
-3. Open the extension's toolbar popup. Enter your **net monthly pay**, its
+3. Open the extension's toolbar popup and select **Settings**. Enter your **net monthly pay**, its
    **currency**, and **total monthly work hours**, then save.
 4. Select a single price, including its currency, and right-click the selection.
    Choose **How much is it?**. A selection is required; the extension does not
@@ -43,6 +43,51 @@ observation date(s). The work-cost calculation uses the full cached rate, not
 the rounded display amount.
 The hourly equivalent is `monthly pay / monthly hours`; this is not a budgeting,
 tax, or financial-advice tool.
+
+## Smart Cart
+
+1. On a product's display page, select its price and use **How much is it?**.
+2. Click **Add to cart** on the work-cost card. Smart Cart checks the page URL
+   for product hints, such as a product path, descriptive name, or product ID.
+   The card closes and restores focus immediately; a short toast in the same
+   place confirms the addition or explains a problem. Search, category, and
+   other ambiguous URLs ask you to open the product display page and select its
+   price again. Toasts disappear automatically or with Escape.
+3. Open the extension's toolbar popup, which shows **Smart Cart** by default.
+   Items are grouped by hostname (ignoring `www.`), with the site's name shown
+   when its `og:site_name` metadata is available. Each section includes the
+   website's favicon from Chrome's local favicon service. Different domains never
+   merge merely because they provide the same site name.
+4. Change an item's positive whole-number quantity, **Remove** it, or use
+   **Open product** to open its saved link in a new tab. **Empty cart** at the
+   top of Smart Cart removes all saved items after confirmation. Cancel or
+   press Escape to keep them.
+
+The cart stores product URLs, original page URLs for favicon lookup, page titles,
+site names, selected unit prices and their original currencies, and quantities
+in `chrome.storage.local`. Adding the
+same URL again increases its quantity and replaces its unit price with the
+latest selected price. URL fragments are ignored for product links and duplicate
+detection, but retained in the original page URL used for favicon lookup. Other
+URL components, including query parameters, are retained.
+
+Site subtotals show money; the overall total also shows work hours and salary
+percentage using your current pay settings and the existing exchange-rate cache. Calculations
+use unrounded amounts. Foreign-currency totals are approximate; overdue rates
+are flagged, and missing rates or settings show an explicit unavailable-total
+message rather than an incomplete sum. You can still manage the saved items.
+
+Product detection is a conservative URL heuristic, not a universal store
+integration: some real product pages may not be recognized. Select the full
+price including its currency; quantities and prices are snapshots, not automatic
+price tracking. Smart Cart is a local shopping list, not the merchant's checkout:
+it does not buy items, reserve stock, or include shipping, taxes, or discounts
+not present in the selected price. No additional website permissions are needed.
+
+Favicons require Chrome/Edge 103 or newer and the narrow `favicon` permission,
+which adds a browser permission warning but does not grant broad website access.
+Icons are read from the browser's local cache, not from third-party icon
+services; Chrome supplies a default icon when one is not cached.
 
 ## Scope and privacy
 
@@ -73,6 +118,11 @@ tax, or financial-advice tool.
   changes take effect on the next context-menu invocation. Use **Enable
   conversions** to pause conversions or **Delete saved settings** to remove
   the locally stored profile.
+- Smart Cart saves only products you explicitly add. The page URL is captured
+  with the conversion snapshot; the page title and site-name metadata are read
+  when you add it. Cart data is not sent to the developer, other stores, or the
+  exchange-rate provider. **Delete saved settings** does not delete the cart;
+  remove items or use **Empty cart** separately.
 - Exchange rates come from [Frankfurter](https://frankfurter.dev/), using one
   fixed USD-based public table for all currency pairs. Cross-rates and all
   financial calculations happen locally. Requests never include your pay,
@@ -87,7 +137,7 @@ tax, or financial-advice tool.
   error, never a 1:1 guess. Dates reflect provider publications, which may be
   older on weekends/holidays; these indicative rates exclude card/bank fees.
   Deleting settings removes your private profile but retains this public cache.
-- Requires `storage`, `contextMenus`, `alarms`, `activeTab`, `scripting`, and
+- Requires `storage`, `contextMenus`, `alarms`, `activeTab`, `scripting`, `favicon`, and
   host access only to `https://api.frankfurter.dev/*` for exchange rates.
   No persistent access to all HTTP(S) pages is requested. Chrome grants
   temporary access to the tab's main-frame origin when you choose the
